@@ -1,6 +1,6 @@
 # A.I.M. MD (`aim-md`) — Architecture & Bulletproof Master Plan (`v0.1.0 → v0.4.0`)
 
-> **Created:** 2026-12-28 | **Status:** Blueprint Locked by Operator Brian (`@BrianV1981`)
+> **Created:** 2026-12-28 | **Status:** Phase 1 (`v0.1.0`) Shipped on `main` (`https://github.com/BrianV1981/aim-md`) | Phase 2 (`v0.2.0`) Next
 
 ---
 
@@ -53,21 +53,18 @@ aim-md/
 
 ## 4. Phased Delivery Roadmap (`v0.1.0 → v0.4.0`)
 
-### Phase 1 (`v0.1.0`) — Sovereign Vault, CodeMirror 6 Editor, Calendar & Hybrid Search (MVP Daily Driver)
-- **Backend (TDD first):**
-  1. Multi-vault registry (`vault_registry.py`) supporting simultaneous switching between `aim-calendar` Daily Notes, any repo `memory-wiki/`, and personal vaults.
-  2. Containment-hardened atomic `vault_fs.py` with SHA-256 ETag optimistic locking + `watchdog` live filesystem change stream over WebSocket.
-  3. Incremental `markdown_index.py` indexing YAML frontmatter, `[[wikilinks]]` / backlinks, `#tags`, headings, and SQLite FTS5.
-  4. Native Calendar Daily Notes API (`YYYY-MM-DD.md` date tree, auto-create from customizable Markdown templates with `{{date}}`, `{{time}}`, `{{weekday}}`, `{{title}}`).
-  5. Optional LanceDB hybrid semantic search (`semantic_search.py`) with automatic graceful fallback to SQLite FTS5 when embeddings are offline.
-  6. Plain-text CLI (`aim-md search`, `aim-md read`, `aim-md daily`, `aim-md backlinks`, `aim-md index`).
-- **Frontend (Emerald Matrix 6-Theme PWA):**
-  1. Unified 6-theme `aim-grammar` token system (`Emerald`, `OLED`, `Light`, `Navy`, `Cyber`, `Amber`), offline Inter + JetBrains Mono fonts, Matrix scramble controls, `"Own your stack. Don't rent a seat."` hero + Buy Me a Coffee footer.
-  2. File tree + Vault Switcher + **Calendar Month/Day Sidebar** highlighting days with notes.
-  3. **CodeMirror 6 Live-Preview Markdown Editor** (headings, bold/italic, code fences, clickable `[[wikilinks]]`, callout blocks, interactive `- [ ]` checkboxes, YAML frontmatter bar).
-  4. Right inspector pane: **Backlinks**, **Outgoing Links**, **Outline**, and **Interactive Local/Global Graph View**.
-  5. `Ctrl+K` / `Cmd+K` **Quick Switcher + Instant Hybrid Search** (fuzzy filename + full-text + semantic).
-  6. PWA manifest + Service Worker for 1-tap install on Windows, Android, and iPhone/iPad over Tailscale.
+### Phase 1 (`v0.1.0`) — Sovereign Vault, CodeMirror 6 Editor, Calendar & Hybrid Search (✅ SHIPPED)
+- **Backend (`backend/app/`, `19/19` `pytest` tests passing):**
+  1. Multi-vault atomic YAML registry (`vault_registry.py` + `config.py`, `~/.aim/aim-md.yaml` with `AIM_MD_CONFIG` override and flat `aim-calendar` vs `Daily Notes/` auto-detection).
+  2. Containment-hardened atomic `vault_fs.py` enforcing `os.path.realpath()` (tested against `..`, absolute paths, protected `.git`/`.aim-md`, and Windows NTFS directory junctions), SHA-256 ETag optimistic concurrency (`409 Conflict` + `save_conflict_copy`), read-only vault guards, and `watchdog` live WebSocket change streams.
+  3. Incremental `markdown_index.py` (`<vault>/.aim-md/index.db`) with UTF-8 BOM-tolerant YAML frontmatter parsing, line-preserving code-fence masking, Obsidian-style shortest-stem `[[wikilink]]` / backlink resolution, unlinked mentions, `#nested/tags`, headings, `- [ ]` tasks, and underscore-normalized stem + SQLite FTS5 BM25 ranking.
+  4. Native Calendar Daily Notes engine (`calendar_engine.py`, `YYYY-MM-DD.md` month heatmap + `{{date}}`, `{{time}}`, `{{weekday}}`, `{{title}}`, `{{date:FMT}}` templates).
+  5. Optional LanceDB hybrid vector+FTS search (`semantic_search.py`, Reciprocal Rank Fusion over `nomic-embed-text` with 30s offline circuit-breaker and instant FTS5 fallback).
+  6. Harness-agnostic `aim-md` CLI (`cli.py` + `aim-md.ps1` / `aim-md.cmd` / `aim-md` wrappers: `serve`, `vaults`, `index`, `search`, `read`, `backlinks`, `daily`).
+- **Frontend (`frontend/`, `4/4` `vitest` tests + production PWA bundle):**
+  1. All 6 canonical `aim-grammar` themes (`emerald`, `oled`, `light`, `navy`, `cyber`, `amber`), 40px architectural grid + aurora wash, deterministic `AimMatrixScramble` (`01ABCDEF/>_#$%&*+=?AIM`) with global wordmark pulse, `"Own your stack. Don't rent a seat."` Sovereign Hero, and Buy Me a Coffee (`buymeacoffee.com/brianv1981`) support card.
+  2. 3-pane responsive cockpit: Vault Switcher + Interactive Calendar Widget + Tag Pills + Collapsible File Tree | CodeMirror 6 Live-Preview / Split / Read Editor (live headings, clickable `[[wikilinks]]`, callouts, interactive checkboxes, YAML frontmatter bar, ETag conflict banner) | Backlinks / Outline & Tasks / HTML5 Canvas Force-Directed Graph Inspector.
+  3. `Ctrl+K` / `Cmd+K` Quick Switcher & Hybrid Omnisearch modal + offline-capable PWA manifest & Service Worker.
 
 ### Phase 2 (`v0.2.0`) — Native Dataview Queries, Global Tasks, Kanban & A.I.M. Ecosystem Media
 - **Native Frontmatter Query Blocks (` ```aim-query ` & Dataview-compatible views):** Render live Markdown tables, bullet lists, and stat cards filtered/sorted by folder, `#tag`, and YAML fields — zero JS plugin required.

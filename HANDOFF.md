@@ -1,8 +1,8 @@
 # A.I.M. MD (`aim-md`) — Engineering Handoff
 
-> **Updated:** 2026-12-28T19:15:00-05:00
-> **Updated by:** Antigravity (`088e159f-2d06-4329-9a4c-6ddeaf0f5795`, scaffolded from sibling `aim-mobile-backup`)
-> **Priority Mission:** Execute **Phase 1 (`v0.1.0`)** — FastAPI Local Vault Engine (multi-vault atomic FS, SQLite FTS5 + incremental `[[wikilink]]`/YAML/task indexer, Calendar Daily Notes + Templates, optional LanceDB semantic search, `aim-md` CLI) + React/Vite/CodeMirror 6 Emerald Matrix 6-Theme Web/PWA
+> **Updated:** 2026-12-28T21:14:00-05:00
+> **Updated by:** Antigravity (`fbdd15ff-0bf3-49fc-9490-699e37f43ce9`)
+> **Priority Mission:** Execute **Phase 2 (`v0.2.0`)** — Native YAML Frontmatter Query Blocks (`aim-query` Dataview replacement), Global Task Rollup & Markdown Kanban Boards, A.I.M. Ecosystem Media Bridge (`aim-recorder` Schema v2.1 audio bookmarks/photos + MMS strips), and Tauri v2 Native Desktop Wrapper (`desktop/`)
 > **Operator:** Brian (`@BrianV1981`)
 
 ---
@@ -12,6 +12,7 @@
 |---------|------|--------|
 | `0b42fcf7` | Performed live empirical market scan of `obsidianmd/obsidian-releases` (`12,353` plugins analyzed across `40M+` combined top-category downloads) and locked product differentiation (100% `.md` vault fidelity + top demand clusters baked natively into core; zero unsandboxed JS plugins; kept separate from `aim-mobile-backup`) | ✅ RESOLVED |
 | `088e159f` | Scaffolded `C:\Users\kingb\aim-md` with clean non-contributor J.O.S.H.U.A. OS (`v1.8.0` shared MCP engine), Apache-2.0 `LICENSE` + `NOTICE`, `.gitignore`, `README.md`, personalized `AGENTS.md` (5 hard invariants), seeded `memory-wiki/` (`index.md`, `log.md`, `pages/architecture_and_master_plan.md`, `pages/obsidian_plugin_demand_matrix.md`), verified `.\aim.ps1 doctor`, indexed LanceDB (`.\aim.ps1 index`), registered `aim-md` in A-Mail (`agy-desktop-sidecar`), and created clean initial `main` commit | ✅ RESOLVED |
+| `fbdd15ff` | Published public Apache-2.0 repo `BrianV1981/aim-md`, shipped **Phase 1 (`v0.1.0`, Issue `#1`)** via GitOps worktree: FastAPI multi-vault engine (`19/19` `pytest` tests: `vault_registry.py`, `vault_fs.py` with `realpath`/NTFS junction guard & SHA-256 ETag `409` concurrency, `markdown_index.py` UTF-8 BOM-safe YAML/wikilinks/tags/tasks + SQLite FTS5, `calendar_engine.py`, `semantic_search.py` LanceDB RRF hybrid search, `aim-md` CLI) + React/Vite/CodeMirror 6 6-Theme Emerald Matrix PWA (`4/4` `vitest` tests + live browser visual verification) | ✅ RESOLVED |
 
 ---
 
@@ -36,7 +37,7 @@
 
 ### Execution Queue (in order — confirm GitHub repo creation vs local-only with Brian on Turn 1 if desired!)
 
-#### 1️⃣ Phase 1 (`v0.1.0`) — Sovereign Vault Engine + CodeMirror 6 Calendar PWA (Daily Driver MVP)
+#### 1️⃣ Phase 1 (`v0.1.0`) — Sovereign Vault Engine + CodeMirror 6 Calendar PWA — ✅ SHIPPED (`774fe5f`, Issue `#1`)
 Inside `.\aim.ps1 fix phase-1` (or GitHub Issue `#1` if remote is created):
 1. **Backend Core (100% TDD via `pytest`):**
    - `vault_registry.py`: Multi-vault configuration (`~/.aim/aim-md.yaml`), supporting multiple `.md` folders simultaneously (e.g., `aim-calendar` Daily Notes + project `memory-wiki/`).
@@ -110,5 +111,5 @@ Inside `.\aim.ps1 fix phase-1` (or GitHub Issue `#1` if remote is created):
 
 ## 7. IMMEDIATE NEXT STEPS
 1. Run `.\aim.ps1 doctor`, `git status -sb`, and `aim-mail --mailbox-dir "C:\Users\kingb\.aim\mailbox" inbox aim-md --state active`.
-2. Read `memory-wiki/pages/architecture_and_master_plan.md` and `memory-wiki/pages/obsidian_plugin_demand_matrix.md`.
-3. Confirm with Operator Brian whether to create `BrianV1981/aim-md` on GitHub now or start locally (`.\aim.ps1 fix phase-1`), and kick off **Phase 1 (`v0.1.0`)**.
+2. Open GitHub Issue `#2` for **Phase 2 (`v0.2.0`)** and spawn worktree `.\aim.ps1 fix 2`.
+3. Build native `aim-query` YAML frontmatter tables/cards, Global Task Rollup & Markdown Kanban view, `aim-recorder` v2.1 inline audio bookmark/photo player (`media_bridge.py`), and `desktop/` Tauri v2 wrapper.
