@@ -1,7 +1,7 @@
 # A.I.M. MD (`aim-md`)
 
 > **Own your stack. Don't rent a seat.**
-> 100% open-source (MIT), paywall-free, local-first Markdown, Calendar & AI-Native Knowledge OS — built to replace closed-source Obsidian across Windows, Linux, Android, and iOS.
+> 100% open-source (Apache-2.0), paywall-free, local-first Markdown, Calendar & AI-Native Knowledge OS — built to replace closed-source Obsidian across Windows, Linux, Android, and iOS.
 
 ## Why `aim-md` Exists
 Obsidian popularised local Markdown vaults, then locked cross-device sync behind a `\$4–\$8/mo` paywall while leaving calendar workflows, structured queries, tasks, and local AI agents scattered across fragile, unsandboxed community JS plugins.
@@ -18,4 +18,4 @@ Obsidian popularised local Markdown vaults, then locked cross-device sync behind
 **Phase 0 — Architecture & Blueprint Locked.** See [`HANDOFF.md`](HANDOFF.md) and [`memory-wiki/index.md`](memory-wiki/index.md) for the complete phased build plan (`v0.1.0 → v0.4.0`).
 
 ## License
-MIT License — Copyright (c) 2026 Brian (`@BrianV1981`), A.I.M. Ecosystem.
+Apache License, Version 2.0 (`LICENSE` + `NOTICE`) — Copyright 2026 Brian (`@BrianV1981`), A.I.M. Ecosystem.
