@@ -1,0 +1,221 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../App";
+import { computeScrambleFrame, MatrixScrambleProvider } from "../theme/scramble";
+import { AIM_THEME_LIST, AIM_THEMES, applyAimTheme } from "../theme/themes";
+
+describe("A.I.M. MD 6-Theme & Matrix Scramble Engine", () => {
+  it("defines all 6 canonical aim-grammar themes and injects CSS custom properties", () => {
+    expect(AIM_THEME_LIST.map((t) => t.key)).toEqual([
+      "emerald",
+      "oled",
+      "light",
+      "navy",
+      "cyber",
+      "amber",
+    ]);
+
+    applyAimTheme("cyber");
+    expect(document.documentElement.getAttribute("data-aim-theme")).toBe("cyber");
+    expect(document.documentElement.style.getPropertyValue("--aim-accent")).toBe(
+      AIM_THEMES.cyber.accent
+    );
+
+    applyAimTheme("light");
+    expect(document.documentElement.style.colorScheme).toBe("light");
+    expect(document.documentElement.style.getPropertyValue("--aim-canvas")).toBe("#F8FAFC");
+  });
+
+  it("computes deterministic Matrix scramble frames preserving spaces and locking prefix", () => {
+    const target = "Own your stack.";
+    const frame0 = computeScrambleFrame(target, 0);
+    expect(frame0.length).toBe(target.length);
+    expect(frame0[3]).toBe(" ");
+    expect(frame0[8]).toBe(" ");
+
+    const frame4 = computeScrambleFrame(target, 4);
+    expect(frame4.startsWith("Own ")).toBe(true);
+    expect(computeScrambleFrame(target, target.length)).toBe(target);
+  });
+});
+
+describe("A.I.M. MD 3-Pane Sovereign Knowledge Cockpit", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+  });
+
+  it("renders Sovereign Hero, 6-theme switcher, and Buy Me a Coffee support card when no vault is mounted", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ active_vault_id: null, vaults: [] }),
+    } as Response);
+
+    render(
+      <MatrixScrambleProvider>
+        <App />
+      </MatrixScrambleProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Own your stack.")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Pure OLED Black")).toBeInTheDocument();
+    expect(screen.getByText("Cyber Amethyst")).toBeInTheDocument();
+    const bmcLink = screen.getByRole("link", { name: /BUY ME A COFFEE/i });
+    expect(bmcLink).toHaveAttribute("href", "https://buymeacoffee.com/brianv1981");
+  });
+
+  it("loads an active vault into CodeMirror 6, displays Calendar & Backlinks, and opens Ctrl+K Quick Switcher", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/vaults")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            active_vault_id: "demo",
+            vaults: [
+              {
+                id: "demo",
+                name: "Demo Vault",
+                path: "/tmp/demo",
+                daily_folder: "Daily Notes",
+                templates_folder: "Templates",
+                read_only: false,
+              },
+            ],
+          }),
+        } as Response;
+      }
+      if (url.includes("/tree")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            tree: [{ name: "Home.md", path: "Home.md", type: "file" }],
+            files: ["Home.md"],
+          }),
+        } as Response;
+      }
+      if (url.includes("/tags")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ tags: [{ tag: "sovereign", count: 1 }] }),
+        } as Response;
+      }
+      if (url.includes("/tasks")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ tasks: [] }),
+        } as Response;
+      }
+      if (url.includes("/calendar")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            year: 2026,
+            month: 12,
+            days_in_month: 31,
+            first_weekday_sun0: 2,
+            daily_folder: "Daily Notes",
+            days: {
+              "2026-12-28": {
+                date: "2026-12-28",
+                path: "Daily Notes/2026-12-28.md",
+                total_tasks: 1,
+                completed_tasks: 1,
+                headings_count: 2,
+              },
+            },
+          }),
+        } as Response;
+      }
+      if (url.includes("/graph")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            nodes: [{ id: "Home.md", label: "Home", path: "Home.md", exists: true }],
+            edges: [],
+          }),
+        } as Response;
+      }
+      if (url.includes("/notes?")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            path: "Home.md",
+            content: "# Sovereign Home\nWelcome to [[Architecture]].\n",
+            etag: "a".repeat(64),
+            mtime_ms: 1700000000000,
+            size_bytes: 46,
+            title: "Sovereign Home",
+            frontmatter: { status: "active" },
+            tags: ["sovereign"],
+            headings: [{ level: 1, text: "Sovereign Home", slug: "sovereign-home", line_number: 1 }],
+            tasks: [],
+          }),
+        } as Response;
+      }
+      if (url.includes("/backlinks")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            path: "Home.md",
+            backlinks: [
+              {
+                source_path: "Daily Notes/2026-12-28.md",
+                source_title: "2026-12-28",
+                target_raw: "Home",
+                heading: null,
+                alias: null,
+                is_embed: false,
+                line_number: 4,
+                context: "Reviewed [[Home]] dashboard",
+              },
+            ],
+            outgoing: [],
+            unlinked_mentions: [],
+          }),
+        } as Response;
+      }
+      if (url.includes("/search")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            mode: "hybrid",
+            results: [{ path: "Home.md", title: "Sovereign Home", snippet: "Welcome", score: 9.5 }],
+          }),
+        } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as Response;
+    });
+
+    render(
+      <MatrixScrambleProvider>
+        <App />
+      </MatrixScrambleProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("codemirror-editor")).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Reviewed \[\[Home\]\] dashboard/i)).toBeInTheDocument();
+
+    // Trigger Ctrl+K Quick Switcher
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await waitFor(() => {
+      expect(
+        screen.getByPlaceholderText(/Quick Switcher & Hybrid Search/i)
+      ).toBeInTheDocument();
+    });
+  });
+});

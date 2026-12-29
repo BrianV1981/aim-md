@@ -1,0 +1,17 @@
+{
+  "name": "A.I.M. MD — Sovereign Knowledge OS",
+  "short_name": "AIM MD",
+  "description": "Own your stack. Don't rent a seat. Local-first Markdown, Calendar & AI-Native Knowledge OS.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#050505",
+  "theme_color": "#050505",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

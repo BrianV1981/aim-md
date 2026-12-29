@@ -1,0 +1,526 @@
+"""FastAPI local vault daemon + WebSocket live-reload + SPA PWA host."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from contextlib import asynccontextmanager
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, Header, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app import __version__
+from app.calendar_engine import CalendarEngine
+from app.markdown_index import MarkdownIndex
+from app.semantic_search import EmbedFn, SemanticSearchEngine
+from app.vault_fs import (
+    ConcurrencyConflictError,
+    NoteNotFoundError,
+    PathContainmentError,
+    ReadOnlyVaultError,
+    VaultFS,
+    VaultWatcher,
+)
+from app.vault_registry import VaultConfig, VaultRegistry
+
+
+TASK_TOGGLE_RE = re.compile(r"^([ \t]*[-*+][ \t]+\[)([ xX/\-])(\].*)$")
+
+
+class RegisterVaultRequest(BaseModel):
+    name: str
+    path: str
+    daily_folder: str | None = None
+    templates_folder: str = "Templates"
+    read_only: bool = False
+    activate: bool = True
+
+
+class WriteNoteRequest(BaseModel):
+    path: str
+    content: str
+    expected_etag: str | None = None
+    create_only: bool = False
+
+
+class ConflictCopyRequest(BaseModel):
+    path: str
+    content: str
+    device_tag: str = "web"
+
+
+class ToggleTaskRequest(BaseModel):
+    path: str
+    line_number: int = Field(ge=1)
+    expected_etag: str | None = None
+
+
+class ExpandTemplateRequest(BaseModel):
+    template: str
+    date: str | None = None
+    title: str | None = None
+
+
+class VaultRuntime:
+    """Per-vault runtime bundle holding VaultFS, SQLite FTS5, Calendar, LanceDB, and Watchdog."""
+
+    def __init__(self, config: VaultConfig, loop: asyncio.AbstractEventLoop | None, embed_fn: EmbedFn | None = None) -> None:
+        self.config = config
+        self.fs = VaultFS(config.path, read_only=config.read_only)
+        self.index = MarkdownIndex(config.path)
+        self.index.sync_vault()
+        self.calendar = CalendarEngine(
+            self.fs,
+            self.index,
+            daily_folder=config.daily_folder,
+            templates_folder=config.templates_folder,
+        )
+        self.semantic = SemanticSearchEngine(config.path, self.index, embed_fn=embed_fn)
+        self.subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._loop = loop
+        self.watcher = VaultWatcher(config.path, on_change=self._on_fs_event)
+
+    def start(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+        self.watcher.start()
+
+    def stop(self) -> None:
+        self.watcher.stop()
+
+    def _on_fs_event(self, event_type: str, rel_path: str) -> None:
+        try:
+            if event_type == "deleted":
+                self.index.remove_file(rel_path)
+            else:
+                self.index.index_file(rel_path)
+        except Exception:
+            pass
+
+        if self._loop is not None and self.subscribers:
+            payload = {"type": "vault_change", "event": event_type, "path": rel_path, "vault_id": self.config.id}
+            for q in list(self.subscribers):
+                self._loop.call_soon_threadsafe(self._push_queue_safe, q, payload)
+
+    @staticmethod
+    def _push_queue_safe(q: asyncio.Queue[dict[str, Any]], payload: dict[str, Any]) -> None:
+        if q.full():
+            try:
+                q.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        try:
+            q.put_nowait(payload)
+        except asyncio.QueueFull:
+            pass
+
+
+def _translate_vault_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, PathContainmentError):
+        return HTTPException(status_code=403, detail=str(exc))
+    if isinstance(exc, ReadOnlyVaultError):
+        return HTTPException(status_code=403, detail=str(exc))
+    if isinstance(exc, NoteNotFoundError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, ConcurrencyConflictError):
+        return HTTPException(
+            status_code=409,
+            detail={
+                "message": str(exc),
+                "current_etag": exc.current_etag,
+                "current_content": exc.current_content,
+            },
+        )
+    return HTTPException(status_code=400, detail=str(exc))
+
+
+def create_app(
+    config_path: Path | str | None = None,
+    default_vault_path: Path | str | None = None,
+    default_vault_read_only: bool = False,
+    embed_fn: EmbedFn | None = None,
+    frontend_dist: Path | None = None,
+) -> FastAPI:
+    registry = VaultRegistry(config_path=config_path)
+    if default_vault_path is not None:
+        vp = Path(default_vault_path).expanduser().resolve()
+        registry.register_vault(
+            name=vp.name,
+            path=vp,
+            read_only=default_vault_read_only,
+            activate=True,
+        )
+
+    runtimes: dict[str, VaultRuntime] = {}
+    loop_holder: dict[str, asyncio.AbstractEventLoop | None] = {"loop": None}
+
+    def get_runtime(vault_id: str) -> VaultRuntime:
+        vc = registry.get_vault(vault_id)
+        if vc is None:
+            raise HTTPException(status_code=404, detail=f"Unknown vault: {vault_id}")
+        rt = runtimes.get(vault_id)
+        if rt is None:
+            rt = VaultRuntime(vc, loop=loop_holder["loop"], embed_fn=embed_fn)
+            if loop_holder["loop"] is not None:
+                rt.start(loop_holder["loop"])
+            runtimes[vault_id] = rt
+        return rt
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        loop = asyncio.get_running_loop()
+        loop_holder["loop"] = loop
+        for vc in registry.list_vaults():
+            if vc.root_path.exists():
+                rt = VaultRuntime(vc, loop=loop, embed_fn=embed_fn)
+                rt.start(loop)
+                runtimes[vc.id] = rt
+        try:
+            yield
+        finally:
+            for rt in list(runtimes.values()):
+                rt.stop()
+            runtimes.clear()
+
+    app = FastAPI(
+        title="A.I.M. MD Local Vault Daemon",
+        version=__version__,
+        lifespan=lifespan,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["ETag"],
+    )
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        active = registry.get_active_vault()
+        return {
+            "status": "ok",
+            "version": __version__,
+            "active_vault_id": active.id if active else None,
+            "vault_count": len(registry.list_vaults()),
+        }
+
+    @app.get("/api/vaults")
+    def list_vaults() -> dict[str, Any]:
+        active = registry.get_active_vault()
+        return {
+            "active_vault_id": active.id if active else None,
+            "vaults": [v.to_dict() for v in registry.list_vaults()],
+        }
+
+    @app.post("/api/vaults")
+    def register_vault(req: RegisterVaultRequest) -> dict[str, Any]:
+        try:
+            vc = registry.register_vault(
+                name=req.name,
+                path=req.path,
+                daily_folder=req.daily_folder,
+                templates_folder=req.templates_folder,
+                read_only=req.read_only,
+                activate=req.activate,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if vc.id in runtimes:
+            runtimes.pop(vc.id).stop()
+        get_runtime(vc.id)
+        return {"vault": vc.to_dict(), "active_vault_id": registry.get_active_vault().id}
+
+    @app.post("/api/vaults/{vault_id}/activate")
+    def activate_vault(vault_id: str) -> dict[str, Any]:
+        try:
+            vc = registry.set_active_vault(vault_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        get_runtime(vc.id)
+        return {"active_vault_id": vc.id, "vault": vc.to_dict()}
+
+    @app.delete("/api/vaults/{vault_id}")
+    def remove_vault(vault_id: str) -> dict[str, Any]:
+        if vault_id in runtimes:
+            runtimes.pop(vault_id).stop()
+        try:
+            registry.unregister_vault(vault_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        active = registry.get_active_vault()
+        return {"removed": vault_id, "active_vault_id": active.id if active else None}
+
+    @app.get("/api/vaults/{vault_id}/tree")
+    def vault_tree(vault_id: str) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        return rt.fs.build_tree()
+
+    @app.get("/api/vaults/{vault_id}/notes")
+    def read_note(vault_id: str, response: Response, path: str = Query(...)) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            doc = rt.fs.read_note(path)
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+        meta = rt.index.get_note_metadata(doc.path)
+        if meta is None:
+            rt.index.index_file(doc.path)
+            meta = rt.index.get_note_metadata(doc.path) or {"title": Path(doc.path).stem, "frontmatter": {}, "tags": []}
+        outline = rt.index.get_outline(doc.path)
+        response.headers["ETag"] = f'"{doc.etag}"'
+        return {
+            **doc.to_dict(),
+            "title": meta["title"],
+            "frontmatter": meta["frontmatter"],
+            "tags": meta["tags"],
+            "headings": outline["headings"],
+            "tasks": outline["tasks"],
+        }
+
+    @app.put("/api/vaults/{vault_id}/notes")
+    def write_note(
+        vault_id: str,
+        req: WriteNoteRequest,
+        response: Response,
+        if_match: str | None = Header(default=None, alias="If-Match"),
+    ) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        expected = req.expected_etag if req.expected_etag is not None else if_match
+        try:
+            doc = rt.fs.write_note(
+                req.path,
+                req.content,
+                expected_etag=expected,
+                create_only=req.create_only,
+            )
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+        rt.index.index_file(doc.path)
+        meta = rt.index.get_note_metadata(doc.path) or {"title": Path(doc.path).stem, "frontmatter": {}, "tags": []}
+        outline = rt.index.get_outline(doc.path)
+        response.headers["ETag"] = f'"{doc.etag}"'
+        return {
+            **doc.to_dict(),
+            "title": meta["title"],
+            "frontmatter": meta["frontmatter"],
+            "tags": meta["tags"],
+            "headings": outline["headings"],
+            "tasks": outline["tasks"],
+        }
+
+    @app.post("/api/vaults/{vault_id}/notes/conflict-copy")
+    def create_conflict_copy(vault_id: str, req: ConflictCopyRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            doc = rt.fs.save_conflict_copy(req.path, req.content, device_tag=req.device_tag)
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+        rt.index.index_file(doc.path)
+        return doc.to_dict()
+
+    @app.delete("/api/vaults/{vault_id}/notes")
+    def delete_note(
+        vault_id: str,
+        path: str = Query(...),
+        expected_etag: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            rt.fs.delete_note(path, expected_etag=expected_etag)
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+        rt.index.remove_file(path)
+        return {"deleted": path}
+
+    @app.post("/api/vaults/{vault_id}/notes/toggle-task")
+    def toggle_task(vault_id: str, req: ToggleTaskRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            doc = rt.fs.read_note(req.path)
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+        expected = req.expected_etag if req.expected_etag is not None else doc.etag
+        lines = doc.content.splitlines(keepends=True)
+        idx_line = req.line_number - 1
+        if idx_line < 0 or idx_line >= len(lines):
+            raise HTTPException(status_code=400, detail=f"Line {req.line_number} out of range")
+
+        raw_line = lines[idx_line]
+        line_ending = "\r\n" if raw_line.endswith("\r\n") else ("\n" if raw_line.endswith("\n") else "")
+        stripped = raw_line[:-len(line_ending)] if line_ending else raw_line
+        m = TASK_TOGGLE_RE.match(stripped)
+        if not m:
+            raise HTTPException(status_code=400, detail=f"Line {req.line_number} is not a Markdown checkbox task")
+
+        next_char = " " if m.group(2).lower() == "x" else "x"
+        lines[idx_line] = f"{m.group(1)}{next_char}{m.group(3)}{line_ending}"
+        new_content = "".join(lines)
+
+        try:
+            updated = rt.fs.write_note(doc.path, new_content, expected_etag=expected)
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+        rt.index.index_file(updated.path)
+        outline = rt.index.get_outline(updated.path)
+        return {**updated.to_dict(), "tasks": outline["tasks"]}
+
+    @app.get("/api/vaults/{vault_id}/backlinks")
+    def note_backlinks(vault_id: str, path: str = Query(...)) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        return rt.index.get_backlinks(path)
+
+    @app.get("/api/vaults/{vault_id}/outline")
+    def note_outline(vault_id: str, path: str = Query(...)) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        return rt.index.get_outline(path)
+
+    @app.get("/api/vaults/{vault_id}/graph")
+    def vault_graph(
+        vault_id: str,
+        center: str | None = Query(default=None),
+        depth: int = Query(default=2, ge=1, le=5),
+    ) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        return rt.index.get_graph(center_path=center, depth=depth)
+
+    @app.get("/api/vaults/{vault_id}/tags")
+    def vault_tags(vault_id: str) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        return {"tags": rt.index.list_tags()}
+
+    @app.get("/api/vaults/{vault_id}/tasks")
+    def vault_tasks(
+        vault_id: str,
+        checked: bool | None = Query(default=None),
+        tag: str | None = Query(default=None),
+        folder: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        return {"tasks": rt.index.list_tasks(checked=checked, tag=tag, folder=folder)}
+
+    @app.get("/api/vaults/{vault_id}/calendar")
+    def calendar_month(
+        vault_id: str,
+        year: int | None = Query(default=None),
+        month: int | None = Query(default=None),
+    ) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        today = date.today()
+        y = year if year is not None else today.year
+        m = month if month is not None else today.month
+        try:
+            return rt.calendar.get_month_view(y, m)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/vaults/{vault_id}/calendar/daily/{date_str}")
+    def read_daily_note(vault_id: str, date_str: str) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            target_date = rt.calendar.parse_date(date_str)
+            doc, created = rt.calendar.get_or_create_daily_note(target_date, create_if_missing=False)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+        return {"created": created, "date": target_date.isoformat(), "note": doc.to_dict()}
+
+    @app.post("/api/vaults/{vault_id}/calendar/daily/{date_str}")
+    def open_or_create_daily_note(vault_id: str, date_str: str) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            target_date = rt.calendar.parse_date(date_str)
+            doc, created = rt.calendar.get_or_create_daily_note(target_date, create_if_missing=True)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+        return {"created": created, "date": target_date.isoformat(), "note": doc.to_dict()}
+
+    @app.get("/api/vaults/{vault_id}/templates")
+    def list_templates(vault_id: str) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        return {"templates": rt.calendar.list_templates()}
+
+    @app.post("/api/vaults/{vault_id}/templates/expand")
+    def expand_template(vault_id: str, req: ExpandTemplateRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            target_date = rt.calendar.parse_date(req.date) if req.date else date.today()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        rendered = rt.calendar.expand_template(req.template, target_date=target_date, title=req.title)
+        return {"rendered": rendered}
+
+    @app.get("/api/vaults/{vault_id}/search")
+    def search_vault(
+        vault_id: str,
+        q: str = Query(default=""),
+        limit: int = Query(default=25, ge=1, le=100),
+        semantic: bool = Query(default=True),
+    ) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        return rt.semantic.search(q, limit=limit, allow_semantic=semantic)
+
+    @app.post("/api/vaults/{vault_id}/reindex")
+    def reindex_vault(
+        vault_id: str,
+        rebuild: bool = Query(default=False),
+        semantic: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        stats = rt.index.rebuild() if rebuild else rt.index.sync_vault()
+        semantic_chunks = 0
+        semantic_ok = False
+        if semantic:
+            try:
+                semantic_chunks = rt.semantic.index_vault()
+                semantic_ok = True
+            except Exception:
+                semantic_ok = False
+        return {**stats, "semantic_indexed": semantic_ok, "semantic_chunks": semantic_chunks}
+
+    @app.websocket("/ws/vaults/{vault_id}")
+    async def vault_websocket(websocket: WebSocket, vault_id: str) -> None:
+        try:
+            rt = get_runtime(vault_id)
+        except HTTPException:
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=128)
+        rt.subscribers.add(queue)
+        try:
+            await websocket.send_json({"type": "connected", "vault_id": vault_id})
+            while True:
+                event = await queue.get()
+                await websocket.send_json(event)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            rt.subscribers.discard(queue)
+
+    dist_dir = frontend_dist or (Path(__file__).resolve().parents[2] / "frontend" / "dist")
+    if dist_dir.is_dir() and (dist_dir / "index.html").is_file():
+        assets_dir = dist_dir / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        def serve_pwa_spa(full_path: str):
+            if full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="API endpoint not found")
+            candidate = (dist_dir / full_path).resolve()
+            if full_path and candidate.is_file() and dist_dir.resolve() in candidate.parents:
+                return FileResponse(str(candidate))
+            return FileResponse(str(dist_dir / "index.html"))
+
+    return app

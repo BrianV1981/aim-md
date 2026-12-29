@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
+
+if [[ -x "$ROOT/joshua_os/venv/bin/python3" ]]; then
+  PY="$ROOT/joshua_os/venv/bin/python3"
+elif [[ -x "$ROOT/../../joshua_os/venv/bin/python3" ]]; then
+  PY="$ROOT/../../joshua_os/venv/bin/python3"
+else
+  PY="python3"
+fi
+
+export PYTHONPATH="$ROOT/backend:${PYTHONPATH:-}"
+exec "$PY" -m app.cli "$@"
