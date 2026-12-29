@@ -1,8 +1,8 @@
 # A.I.M. MD (`aim-md`) — Engineering Handoff
 
-> **Updated:** 2026-12-29T00:51:00-05:00
+> **Updated:** 2026-12-29T16:10:00-05:00
 > **Updated by:** Antigravity (`fbdd15ff-0bf3-49fc-9490-699e37f43ce9`)
-> **Priority Mission:** Execute **Phase 4 (`v0.4.0`)** — AI-Native Shared Brain & `aim-vault` Zero-Trust Integration (`aim-md-mcp` stdio MCP server, optional local AI Vault Sidebar via Ollama / `aim-connect` / `aim-vault` leases, and `aim-md publish` free static site HTML export)
+> **Priority Mission:** All 4 Roadmap Phases (`v0.1.0 → v0.4.0`) **SHIPPED & VERIFIED ON `origin/main`** — Ready for live daily-driver operation (`.\aim-md.ps1 serve`), desktop packaging (`cargo tauri build`), or future Operator feature directives
 > **Operator:** Brian (`@BrianV1981`)
 
 ---
@@ -15,6 +15,7 @@
 | `fbdd15ff` | Published public Apache-2.0 repo `BrianV1981/aim-md`, shipped **Phase 1 (`v0.1.0`, Issue `#1`)** via GitOps worktree: FastAPI multi-vault engine (`19/19` `pytest` tests: `vault_registry.py`, `vault_fs.py` with `realpath`/NTFS junction guard & SHA-256 ETag `409` concurrency, `markdown_index.py` UTF-8 BOM-safe YAML/wikilinks/tags/tasks + SQLite FTS5, `calendar_engine.py`, `semantic_search.py` LanceDB RRF hybrid search, `aim-md` CLI) + React/Vite/CodeMirror 6 6-Theme Emerald Matrix PWA (`4/4` `vitest` tests + live browser visual verification) | ✅ RESOLVED |
 | `fbdd15ff` | Shipped **Phase 2 (`v0.2.0`, Issue `#2`, `20b00ec`)** via GitOps worktree: `query_engine.py` (`aim-query` YAML + `dataview` DQL), `kanban_engine.py` (`## Column` / `- [ ] Card` atomic Kanban), `media_bridge.py` (`aim-recorder` Schema v2.1 `.props` bookmarks/photos/provenance/geotags + HTTP `206` byte-range audio streaming + MMS strips), `aim-md query` & `aim-md tasks` CLI (`24/24` `pytest` tests), frontend `QueryBlockCard`/`MediaEmbedCard`/`KanbanBoard`/`TasksModal` (`6/6` `vitest` tests + live browser QA), and `desktop/src-tauri/` Tauri v2 native desktop shell (`2/2` Cargo unit tests) | ✅ RESOLVED |
 | `fbdd15ff` | Shipped **Phase 3 (`v0.3.0`, Issue `#3`, `dfdfa36`)** via GitOps worktree: `crypto_aimenc1.py` (`AIMENC1\0` 41-byte AAD header + `PBKDF2-HMAC-SHA256` 210k + `AES-256-GCM`), `merge_engine.py` (`diff3` 3-way merge + conflict-copy fallback), `sigv4.py` (AWS SigV4), `sync_engine.py` (LAN/Tailscale Peer, WebDAV, S3/R2, Git + `aim-md sync` & `aim-md encrypt/decrypt` CLI, `34/34` `pytest` tests), and frontend IndexedDB `offlineQueue.ts` + `SyncModal.tsx` (`8/8` `vitest` tests + live two-daemon peer sync browser QA) | ✅ RESOLVED |
+| `fbdd15ff` | Shipped **Phase 4 (`v0.4.0`, Issue `#4`, `c416675`)** via GitOps worktree: `mcp_server.py` (`aim-md-mcp` FastMCP stdio JSON-RPC 2.0 server with 8 containment-guarded vault tools + `--read-only`), `ai_assistant.py` (`SecretBroker` for `AIM_VAULT_LEASE`/Keyring/Ollama with zero `.env` reads + RAG Q&A, note summary, task extraction, and orphan `[[wikilink]]` auto-linking), `publish_engine.py` (`$0` 6-theme static HTML site exporter + `aim-md publish`, `39/39` `pytest` tests), and frontend `AiAssistantTab.tsx` + `PublishModal.tsx` (`10/10` `vitest` tests + live browser QA) | ✅ RESOLVED |
 
 ---
 
@@ -65,9 +66,9 @@ Inside `.\aim.ps1 fix phase-1` (or GitHub Issue `#1` if remote is created):
 2. Offline IndexedDB draft queue in mobile PWA + deterministic 3-way line merge (`diff3`) + `.conflict-<device>-<ts>.md` fallback.
 3. Optional **`AIMENC1` AES-256-GCM** encryption matching `aim-mobile-backup`'s open binary envelope format.
 
-#### 4️⃣ Phase 4 (`v0.4.0`) — AI-Native Shared Brain & `aim-vault` Zero-Trust Integration
-1. Ship `aim-md-mcp` thin stdio MCP server for cross-harness agent recall/editing.
-2. Optional local AI sidebar (`aim-connect` / Ollama / `aim-vault`-brokered endpoints) + free static site export (`aim-md publish`).
+#### 4️⃣ Phase 4 (`v0.4.0`) — AI-Native Shared Brain & `aim-vault` Zero-Trust Integration — ✅ SHIPPED (`c416675`, Issue `#4`)
+1. Shipped `aim-md-mcp` (`mcp_server.py` + `aim-md-mcp.ps1` / `aim-md-mcp.cmd` / `aim-md-mcp`) thin FastMCP stdio MCP server exposing 8 containment-guarded tools for cross-harness agent recall/editing.
+2. Shipped Zero-Trust AI Vault Sidebar (`ai_assistant.py` + `AiAssistantTab.tsx` via `aim-connect` / Ollama / `aim-vault`-brokered endpoints or deterministic air-gapped fallback) + `$0` 6-theme static site export (`publish_engine.py` + `PublishModal.tsx` + `aim-md publish`).
 
 ---
 
@@ -113,5 +114,5 @@ Inside `.\aim.ps1 fix phase-1` (or GitHub Issue `#1` if remote is created):
 
 ## 7. IMMEDIATE NEXT STEPS
 1. Run `.\aim.ps1 doctor`, `git status -sb`, and `aim-mail --mailbox-dir "C:\Users\kingb\.aim\mailbox" inbox aim-md --state active`.
-2. Open GitHub Issue `#4` for **Phase 4 (`v0.4.0`)** and spawn worktree `.\aim.ps1 fix 4`.
-3. Build `mcp_server.py` (`aim-md-mcp` stdio MCP server using `fastmcp`), optional local AI Vault Sidebar (`aim-connect` / Ollama / `aim-vault` lease-brokered endpoints — zero plaintext `.env`), and `publish_engine.py` (`aim-md publish` free static HTML vault export replacing `$8/mo` Obsidian Publish).
+2. All 4 blueprint phases (`v0.1.0 → v0.4.0`) are shipped and verified on `origin/main` (`39/39` `pytest`, `10/10` `vitest`, `2/2` Rust `cargo test`).
+3. Await Operator Brian's next directive (e.g., pointing `.\aim-md.ps1 serve` at live vaults, packaging a signed Windows installer via `cargo tauri build`, or extending mobile/Tailscale workflows).

@@ -1,6 +1,6 @@
 # A.I.M. MD (`aim-md`) — Architecture & Bulletproof Master Plan (`v0.1.0 → v0.4.0`)
 
-> **Created:** 2026-12-28 | **Status:** Phase 1 (`v0.1.0`), Phase 2 (`v0.2.0`), & Phase 3 (`v0.3.0`) Shipped on `main` (`https://github.com/BrianV1981/aim-md`) | Phase 4 (`v0.4.0`) Next
+> **Created:** 2026-12-28 | **Status:** All 4 Blueprint Phases (`v0.1.0` → `v0.4.0`) Shipped on `main` (`https://github.com/BrianV1981/aim-md`)
 
 ---
 
@@ -40,8 +40,11 @@ aim-md/
 │   │   ├── calendar_engine.py   # YYYY-MM-DD.md daily/weekly notes + dynamic template expansion
 │   │   ├── query_engine.py      # Native Dataview replacement (YAML frontmatter table/card/task queries)
 │   │   ├── media_bridge.py      # Native aim-recorder v2.1 (.m4a/.ogg/.flac + bookmarks/photos) & MMS viewer
-│   │   ├── sync_engine.py       # Phase 3: LAN/Tailscale, WebDAV, S3/R2, Git + AIMENC1 + 3-way merge
-│   │   └── cli.py / mcp_server.py # Harness-agnostic CLI & thin stdio MCP wrapper
+│   │   ├── sync_engine.py       # LAN/Tailscale, WebDAV, S3/R2, Git + AIMENC1 + diff3 3-way merge
+│   │   ├── mcp_server.py        # FastMCP stdio JSON-RPC 2.0 server (8 containment-guarded vault tools)
+│   │   ├── ai_assistant.py      # Zero-trust aim-vault / Keyring / Ollama RAG & auto-link copilot
+│   │   ├── publish_engine.py    # $0 6-theme standalone static HTML site exporter (aim-md publish)
+│   │   └── cli.py               # Harness-agnostic aim-md CLI
 │   └── tests/                   # 100% TDD pytest suite
 ├── frontend/                    # React + TypeScript + Vite + CodeMirror 6 + 6-theme Emerald Matrix PWA
 ├── desktop/                     # Phase 1.5/2: Tauri v2 thin native wrapper (Windows/Linux)
@@ -81,7 +84,7 @@ aim-md/
 - **Conflict-Safe Offline Editing (`merge_engine.py` + `offlineQueue.ts`):** Browser IndexedDB offline draft queue in the PWA (`aim-md-offline-v1`) preserving `base_etag` & `base_content` + deterministic pure-Python `diff3` 3-way line merge on reconnect + automatic `.conflict-<device>-<ts>.md` fallback so zero concurrent bytes are ever lost.
 - **Optional `AIMENC1` End-to-End Encryption (`crypto_aimenc1.py` + `aim-md encrypt/decrypt`):** Byte-for-byte wire parity with `aim-mobile-backup`'s `BundleEncryptor.kt` (`b"AIMENC1\x00"` 41-byte AAD-bound header + `PBKDF2-HMAC-SHA256` 210k + `AES-256-GCM`) with in-memory-only passphrase handling.
 
-### Phase 4 (`v0.4.0`) — AI-Native Shared Brain & `aim-vault` Zero-Trust Integration
-- **Stdio MCP Server (`aim-md-mcp`):** Exposes safe, containment-guarded vault tools (`vault_search`, `vault_read`, `vault_daily_append`, `vault_query_tasks`, `vault_backlinks`) to any MCP-compatible agent harness.
-- **Optional Local AI Vault Sidebar:** Connects to `aim-connect` / local Ollama / configured LLM endpoints (credentials brokered via `aim-vault` leases — never plaintext `.env`) to summarize Daily Notes, extract action items from call transcripts, and auto-link orphan notes.
-- **Optional Read-Only Static Site Export (`aim-md publish`):** Free static HTML export (replaces `$8/mo` Obsidian Publish) deployable to Cloudflare Pages, GitHub Pages, or local LAN.
+### Phase 4 (`v0.4.0`) — AI-Native Shared Brain & `aim-vault` Zero-Trust Integration (✅ SHIPPED)
+- **Stdio MCP Server (`mcp_server.py` + `aim-md-mcp` / `aim-md-mcp.ps1` / `aim-md-mcp.cmd` + `aim-md mcp`):** FastMCP stdio JSON-RPC 2.0 server exposing 8 containment-guarded tools (`vault_list`, `vault_search`, `vault_read`, `vault_write`, `vault_daily_append`, `vault_query`, `vault_query_tasks`, `vault_backlinks`) with ETag optimistic concurrency and `--read-only` enforcement across Antigravity, Claude Code, Codex, OpenCode, Grok, and DSH.
+- **Zero-Trust AI Vault Assistant (`ai_assistant.py` + `AiAssistantTab.tsx`):** `SecretBroker` resolves `AIM_VAULT_LEASE` (`AIM_VAULT_PROXY_URL`), ephemeral per-request headers, zero-auth local Ollama (`127.0.0.1:11434`), or OS Keyring (`aim-system` / `aim-md`) with **zero plaintext `.env` reads**. Provides note summarization, `- [ ]` action-item extraction, orphan `[[wikilink]]` suggestion & ETag-guarded write-back, and grounded multi-note RAG Q&A with deterministic air-gapped extractive fallback.
+- **Free 6-Theme Static Site Publisher (`publish_engine.py` + `PublishModal.tsx` + `aim-md publish`):** Replaces `$8/mo` Obsidian Publish with standalone XSS-escaped static HTML export supporting all 6 canonical `aim-grammar` themes, client-side `search-index.json` instant search, `graph.json`, published-only backlinks, `publish: true` opt-in filtering, and active-vault root safety guards.
