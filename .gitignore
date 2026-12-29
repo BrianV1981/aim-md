@@ -1,6 +1,46 @@
-joshua_os/
-aim
-aim.ps1
-aim.cmd
+# J.O.S.H.U.A. OS & GitOps
 workspace/
+joshua_os/venv/
+joshua_os/memory_lance/
+joshua_os/archive/
 archive/
+.aim_temp_clone/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Frontend / Node / Vite
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.local
+
+# Rust / Tauri
+src-tauri/target/
+
+# Vault local caches, databases & secrets
+.aim-md/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.aimenc
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

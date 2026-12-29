@@ -1,0 +1,114 @@
+# A.I.M. MD (`aim-md`) — Engineering Handoff
+
+> **Updated:** 2026-12-28T19:15:00-05:00
+> **Updated by:** Antigravity (`088e159f-2d06-4329-9a4c-6ddeaf0f5795`, scaffolded from sibling `aim-mobile-backup`)
+> **Priority Mission:** Execute **Phase 1 (`v0.1.0`)** — FastAPI Local Vault Engine (multi-vault atomic FS, SQLite FTS5 + incremental `[[wikilink]]`/YAML/task indexer, Calendar Daily Notes + Templates, optional LanceDB semantic search, `aim-md` CLI) + React/Vite/CodeMirror 6 Emerald Matrix 6-Theme Web/PWA
+> **Operator:** Brian (`@BrianV1981`)
+
+---
+
+## 0. COMPLETED WORK (DO NOT REVISIT)
+| Session | Work | Status |
+|---------|------|--------|
+| `0b42fcf7` | Performed live empirical market scan of `obsidianmd/obsidian-releases` (`12,353` plugins analyzed across `40M+` combined top-category downloads) and locked product differentiation (100% `.md` vault fidelity + top demand clusters baked natively into core; zero unsandboxed JS plugins; kept separate from `aim-mobile-backup`) | ✅ RESOLVED |
+| `088e159f` | Scaffolded `C:\Users\kingb\aim-md` with clean non-contributor J.O.S.H.U.A. OS (`v1.8.0` shared MCP engine), MIT `LICENSE`, `.gitignore`, `README.md`, personalized `AGENTS.md` (5 hard invariants), seeded `memory-wiki/` (`index.md`, `log.md`, `pages/architecture_and_master_plan.md`, `pages/obsidian_plugin_demand_matrix.md`), verified `.\aim.ps1 doctor`, indexed LanceDB (`.\aim.ps1 index`), registered `aim-md` in A-Mail (`agy-desktop-sidecar`), and created clean initial `main` commit | ✅ RESOLVED |
+
+---
+
+## 1. PROJECT IDENTITY
+**A.I.M. MD** (`C:\Users\kingb\aim-md`, MIT License) is a **100% open-source, paywall-free, local-first Markdown, Calendar & AI-Native Knowledge OS** built to replace closed-source Obsidian across Windows, Linux, Android, and iOS.
+
+- **Locked Architecture (ADR-001):**
+  - **Backend (`backend/`):** Python 3.14 **FastAPI** local vault daemon + `watchdog` live reload + SQLite FTS5 + **LanceDB hybrid semantic search** (`nomic-embed-text`) + plain-text CLI (`aim-md`).
+  - **Frontend (`frontend/`):** **React + TypeScript + Vite + CodeMirror 6** live-preview Markdown editor styled with all **6 canonical `aim-grammar` themes** (`Emerald`, `OLED`, `Light`, `Navy`, `Cyber`, `Amber`) + Press-Any-Button Matrix scramble, installable as an offline-capable **PWA** across Windows, Android, and iOS over LAN/Tailscale.
+  - **Desktop (`desktop/`):** Thin **Tauri v2** native desktop wrapper (Rust toolchain already installed on host).
+- **100% Plain-`.md` Vault Fidelity:** Opens any Obsidian vault, `aim-calendar` `YYYY-MM-DD.md` Daily Notes folder, or repo `memory-wiki/` with zero migration.
+
+### Your Knowledge Base
+- `.\memory-wiki\index.md`
+- `.\memory-wiki\pages\architecture_and_master_plan.md`
+- `.\memory-wiki\pages\obsidian_plugin_demand_matrix.md`
+- `.\AGENTS.md`
+
+---
+
+## 2. YOUR MISSION: PHASED EXECUTION QUEUE (`v0.1.0 → v0.4.0`)
+
+### Execution Queue (in order — confirm GitHub repo creation vs local-only with Brian on Turn 1 if desired!)
+
+#### 1️⃣ Phase 1 (`v0.1.0`) — Sovereign Vault Engine + CodeMirror 6 Calendar PWA (Daily Driver MVP)
+Inside `.\aim.ps1 fix phase-1` (or GitHub Issue `#1` if remote is created):
+1. **Backend Core (100% TDD via `pytest`):**
+   - `vault_registry.py`: Multi-vault configuration (`~/.aim/aim-md.yaml`), supporting multiple `.md` folders simultaneously (e.g., `aim-calendar` Daily Notes + project `memory-wiki/`).
+   - `vault_fs.py`: Strict `realpath` containment guard (rejects `..`, symlinks escaping root, `.git`/`.aim-md` mutation), atomic temp-file-and-rename writes, SHA-256 ETag optimistic concurrency (`409 Conflict` with conflict-copy helper instead of silent overwrite), and `watchdog` WebSocket change events.
+   - `markdown_index.py`: Incremental SQLite FTS5 + graph index parsing YAML frontmatter, `[[wikilinks]]` / backlinks, `#tags`, headings, and `- [ ]` tasks.
+   - `calendar_engine.py`: First-class `YYYY-MM-DD.md` Daily Notes listing/creation + dynamic templates (`{{date}}`, `{{time}}`, `{{weekday}}`, `{{title}}`).
+   - `semantic_search.py`: Optional LanceDB hybrid vector+FTS search (`nomic-embed-text`) with graceful FTS5 fallback when embeddings are offline.
+   - `cli.py`: Harness-agnostic `aim-md` CLI (`serve`, `search`, `daily`, `read`, `backlinks`, `index`).
+2. **Frontend PWA (`frontend/`, Vitest + Playwright/browser visual verification):**
+   - Scaffold Vite + React + TypeScript + **CodeMirror 6** live-preview Markdown editor.
+   - Port all 6 canonical `aim-grammar` themes + Matrix scramble controls + `"Own your stack. Don't rent a seat."` hero + Buy Me a Coffee card (`buymeacoffee.com/brianv1981`).
+   - Build 3-pane responsive layout: File Tree + Vault Switcher + **Calendar Sidebar** | **CodeMirror 6 Editor** | **Backlinks / Outline / Graph Inspector** + `Ctrl+K` Quick Switcher / Hybrid Search + PWA manifest.
+3. Verify full `pytest` + frontend build + live browser walkthrough against a real `.md` vault (e.g. `aim-md/memory-wiki/` or `aim-calendar` Daily Notes in read-only test mode).
+
+#### 2️⃣ Phase 2 (`v0.2.0`) — Native Dataview Queries, Tasks, Kanban, A.I.M. Media & Tauri Desktop
+1. Native YAML frontmatter query blocks (`aim-query` tables/cards — replacing Dataview).
+2. Global `- [ ]` task rollup panel (with atomic write-back toggle) + Markdown Kanban boards.
+3. Native **A.I.M. Ecosystem Media Bridge**: inline audio player for `aim-recorder` `.m4a`/`.ogg`/`.flac` files parsing Schema v2.1 `.props/<stem>.json` clickable bookmarks, `.props/media/<stem>_<offset_ms>.jpg` photos, and geotags, plus `aim-mobile-backup` MMS photo strips.
+4. Package **Tauri v2** native desktop app (`desktop/`) wrapping the exact `frontend/` bundle.
+
+#### 3️⃣ Phase 3 (`v0.3.0`) — Zero-Paywall Multi-Device Sync (`$0` Forever)
+1. Pluggable sync backends: **LAN/Tailscale Direct Peer Sync**, **WebDAV**, **S3/R2 (SigV4)**, and **Git**.
+2. Offline IndexedDB draft queue in mobile PWA + deterministic 3-way line merge (`diff3`) + `.conflict-<device>-<ts>.md` fallback.
+3. Optional **`AIMENC1` AES-256-GCM** encryption matching `aim-mobile-backup`'s open binary envelope format.
+
+#### 4️⃣ Phase 4 (`v0.4.0`) — AI-Native Shared Brain & `aim-vault` Zero-Trust Integration
+1. Ship `aim-md-mcp` thin stdio MCP server for cross-harness agent recall/editing.
+2. Optional local AI sidebar (`aim-connect` / Ollama / `aim-vault`-brokered endpoints) + free static site export (`aim-md publish`).
+
+---
+
+## 3. HOST ENVIRONMENT & VERIFIED TOOLCHAINS (`2026-12-28`)
+- **OS:** Windows 11 + WSL2 Ubuntu (shared A-Mail mailbox at `C:\Users\kingb\.aim\mailbox` ↔ `/mnt/c/Users/kingb/.aim/mailbox`).
+- **Pre-Installed Toolchains:**
+  - **Python:** `3.14.3` (J.O.S.H.U.A. venv with `lancedb`, `fastmcp`, `cryptography`, `pytest`, `uvicorn`, `starlette`, `pydantic`, `watchfiles`) ✅ READY
+  - **Node.js / npm:** `C:\Program Files\nodejs\node.exe` ✅ READY
+  - **Rust / Cargo (for Tauri v2):** `C:\Users\kingb\.cargo\bin\cargo.exe` & `rustc.exe` ✅ READY
+- **Sibling Ecosystem Workspaces (Reference for Brand & Wire Parity):**
+  - `C:\Users\kingb\aim-mobile-backup` (`AIMENC1` crypto spec + 6-theme Emerald Matrix tokens + `AimMatrixScramble`)
+  - `C:\Users\kingb\aim-recorder` (Schema v2.1 `.props/<stem>.json` + `.props/media/*.jpg` + `.m4a`/`.ogg`/`.flac`)
+  - `C:\Users\kingb\aim-vault` (Zero-trust harness-agnostic secret broker)
+  - WSL2 `~/aim-calendar` (Live `YYYY-MM-DD.md` Daily Notes + audio diarization pipeline)
+- **A-Mail Identity:** Registered as `aim-md` (`driver=agy-desktop-sidecar`, `--cwd C:\Users\kingb\aim-md`).
+
+---
+
+## 4. CRITICAL TRAPS & OPERATIONAL WARNINGS
+> **⚠️ INVARIANTS & TRAPS**
+> 1. **NEVER CORRUPT USER VAULTS:** All tests MUST run against temporary fixtures (`tmp_path`) — never mutate live `~/aim-calendar` Daily Notes during development!
+> 2. **PLAIN `.md` IS KING:** Derived SQLite/LanceDB indexes live strictly under `.aim-md/` (gitignored & never synced as user notes) and must be 100% rebuildable from `.md` files alone.
+> 3. **STRICT PATH CONTAINMENT:** Always canonicalize and verify paths stay inside the active vault root before any read/write/delete.
+> 4. **WINDOWS POWERSHELL 5.1:** Never invoke bare `python3` on Windows (`rc=9009` Microsoft Store stub — use `.\aim.ps1` or `.\joshua_os\venv\Scripts\python.exe`), and never chain commands with `&&` in PowerShell 5.1.
+> 5. **UNIFIED BRANDING:** Match the 6 canonical `aim-grammar` themes (`emerald`/`oled`/`light`/`navy`/`cyber`/`amber`), Press-Any-Button Matrix scramble, `"Own your stack. Don't rent a seat."` hero, and Buy Me a Coffee (`buymeacoffee.com/brianv1981`) card used across `aim-mobile-backup` and `aim-recorder`.
+
+---
+
+## 5. KEY PATHS
+- **Project Root:** `C:\Users\kingb\aim-md`
+- **Constitution:** `.\AGENTS.md`
+- **J.O.S.H.U.A. CLI Launcher:** `.\aim.ps1` / `.\aim.cmd`
+- **Memory Wiki:** `.\memory-wiki\index.md`, `.\memory-wiki\log.md`, `.\memory-wiki\pages\architecture_and_master_plan.md`, `.\memory-wiki\pages\obsidian_plugin_demand_matrix.md`
+
+---
+
+## 6. OPERATOR PREFERENCES
+- **Direct, concise, zero fluff.** End every response with the mandatory `🔊` Spoken Summary block (`AGENTS.md` §1).
+- **YOLO Restraint Mandate:** Answer Inquiries and STOP; never mutate code unprompted.
+- **Strict GitOps Worktrees (`.\aim.ps1 fix <id>` → TDD → `..\..\aim.ps1 promote`)** with surgical `git add <file>` staging (`memory-wiki/` and `HANDOFF.md` commit directly to `main`).
+
+---
+
+## 7. IMMEDIATE NEXT STEPS
+1. Run `.\aim.ps1 doctor`, `git status -sb`, and `aim-mail --mailbox-dir "C:\Users\kingb\.aim\mailbox" inbox aim-md --state active`.
+2. Read `memory-wiki/pages/architecture_and_master_plan.md` and `memory-wiki/pages/obsidian_plugin_demand_matrix.md`.
+3. Confirm with Operator Brian whether to create `BrianV1981/aim-md` on GitHub now or start locally (`.\aim.ps1 fix phase-1`), and kick off **Phase 1 (`v0.1.0`)**.
