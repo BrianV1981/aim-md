@@ -11,6 +11,7 @@ from app import __version__
 from app.calendar_engine import CalendarEngine
 from app.main import create_app
 from app.markdown_index import MarkdownIndex
+from app.query_engine import QueryEngine
 from app.semantic_search import SemanticSearchEngine
 from app.vault_fs import VaultFS
 from app.vault_registry import VaultConfig, VaultRegistry
@@ -223,6 +224,67 @@ def daily_cmd(
         click.echo(json.dumps({"created": created, **doc.to_dict()}, indent=2))
     else:
         click.echo(doc.content, nl=False)
+
+
+@cli.command("tasks")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--status", type=click.Choice(["open", "done", "all"]), default="open", show_default=True)
+@click.option("--tag", default=None, help="Filter tasks by #tag.")
+@click.option("--folder", default=None, help="Filter tasks by folder prefix.")
+@click.option("--json", "as_json", is_flag=True, default=False)
+def tasks_cmd(
+    vault_arg: str | None,
+    status: str,
+    tag: str | None,
+    folder: str | None,
+    as_json: bool,
+) -> None:
+    """List `- [ ]` / `- [x]` Markdown tasks rolled up across a vault."""
+    _, vc = _resolve_vault_context(vault_arg)
+    idx = MarkdownIndex(vc.path)
+    idx.sync_vault()
+    checked = False if status == "open" else (True if status == "done" else None)
+    tasks = idx.list_tasks(checked=checked, tag=tag, folder=folder)
+    if as_json:
+        click.echo(json.dumps({"vault_id": vc.id, "count": len(tasks), "tasks": tasks}, indent=2))
+        return
+    click.echo(f"[{vc.id}] tasks ({status})={len(tasks)}")
+    for t in tasks:
+        mark = "x" if t["checked"] else " "
+        click.echo(f"  - [{mark}] {t['path']}:{t['line_number']}  {t['text']}")
+
+
+@cli.command("query")
+@click.argument("expression")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--syntax", type=click.Choice(["aim-query", "dataview"]), default="aim-query")
+@click.option("--json", "as_json", is_flag=True, default=False)
+def query_cmd(expression: str, vault_arg: str | None, syntax: str, as_json: bool) -> None:
+    """Run a zero-JS `aim-query` YAML or Obsidian `dataview` DQL query across a vault."""
+    _, vc = _resolve_vault_context(vault_arg)
+    idx = MarkdownIndex(vc.path)
+    idx.sync_vault()
+    engine = QueryEngine(idx)
+    try:
+        res = engine.execute(expression, syntax=syntax)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        click.echo(json.dumps(res, indent=2))
+        return
+
+    if res["view"] == "tasks":
+        for t in res["tasks"]:
+            mark = "x" if t["checked"] else " "
+            click.echo(f"- [{mark}] {t['path']}:{t['line_number']} {t['text']}")
+        return
+
+    cols = res.get("columns", ["title", "path"])
+    click.echo(" | ".join(cols))
+    click.echo("-" * max(24, len(" | ".join(cols))))
+    for r in res.get("rows", []):
+        click.echo(" | ".join(str(r.get(c, "")) for c in cols))
 
 
 def main() -> None:

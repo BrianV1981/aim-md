@@ -219,3 +219,166 @@ describe("A.I.M. MD 3-Pane Sovereign Knowledge Cockpit", () => {
     });
   });
 });
+
+describe("Phase 2 (v0.2.0): Dataview Queries, Kanban Board & A.I.M. Recorder Media Bridge", () => {
+  it("renders aim-query live tables and aim-recorder v2.1 bookmark audio cards inside MarkdownPreview", async () => {
+    const { MarkdownPreview } = await import("../components/MarkdownPreview");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/query")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            view: "table",
+            columns: ["title", "status"],
+            rows: [{ path: "Projects/Alpha.md", title: "Project Alpha", status: "active" }],
+            count: 1,
+          }),
+        } as Response;
+      }
+      if (url.includes("/media/inspect")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            kind: "audio",
+            path: "Recordings/memo_site.wav",
+            filename: "memo_site.wav",
+            mime_type: "audio/wav",
+            size_bytes: 4096,
+            stream_url: "/api/vaults/demo/media/raw?path=Recordings/memo_site.wav",
+            sidecar: {
+              schema_version: "2.1",
+              recorder: "aim-recorder",
+              source_type: "memo",
+              direction: "memo",
+              phone_number: null,
+              contact_name: "Site Alpha",
+              voip_app: null,
+              started_at_iso: "2026-12-28T14:30:00Z",
+              duration_ms: 90000,
+              codec: "flac_lossless",
+              sample_rate_hz: 32000,
+              bitrate_bps: 512000,
+              sha256: "a".repeat(64),
+              integrity_verified: true,
+              location: { lat: 42.3601, lon: -71.0589, accuracy_m: 5.0, label: "Boston Substation" },
+              provenance: { chain_seq: 7, prev_sha256: "0".repeat(64), chain_hash: "b".repeat(64) },
+              bookmarks: [
+                {
+                  offset_ms: 14200,
+                  timestamp: "00:14",
+                  label: "Main panel thermal reading",
+                  created_at_iso: null,
+                  photo_path: "Recordings/.props/media/memo_site_14200.jpg",
+                  photo_url: "/api/vaults/demo/media/raw?path=Recordings/.props/media/memo_site_14200.jpg",
+                },
+              ],
+              notes: "Breaker check",
+            },
+          }),
+        } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as Response;
+    });
+
+    const md = [
+      "# Daily Briefing",
+      "![[memo_site.wav]]",
+      "```aim-query",
+      "view: table",
+      "fields: [title, status]",
+      "```",
+    ].join("\n");
+
+    render(
+      <MatrixScrambleProvider>
+        <MarkdownPreview
+          content={md}
+          vaultId="demo"
+          notePath="Daily Notes/2026-12-28.md"
+          onOpenWikilink={() => {}}
+          onToggleTaskLine={() => {}}
+        />
+      </MatrixScrambleProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("aim-query-card")).toBeInTheDocument();
+      expect(screen.getByText("Project Alpha")).toBeInTheDocument();
+      expect(screen.getByTestId("aim-recorder-player")).toBeInTheDocument();
+    });
+
+    expect(screen.getByText(/Boston Substation/i)).toBeInTheDocument();
+    expect(screen.getByText(/CHAIN #7/i)).toBeInTheDocument();
+    expect(screen.getByText(/Main panel thermal reading/i)).toBeInTheDocument();
+  });
+
+  it("renders Markdown KanbanBoard columns and dispatches card movement", async () => {
+    const { KanbanBoard } = await import("../components/KanbanBoard");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/kanban/move")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            path: "Board.md",
+            title: "Board",
+            etag: "b".repeat(64),
+            is_kanban: true,
+            frontmatter: { "kanban-plugin": "basic" },
+            columns: [
+              { index: 0, title: "Backlog", heading_line: 4, cards: [] },
+              {
+                index: 1,
+                title: "In Progress",
+                heading_line: 7,
+                cards: [{ line_number: 8, checked: false, status: " ", text: "Ship Kanban", tags: ["ui"], due_date: null }],
+              },
+            ],
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          path: "Board.md",
+          title: "Board",
+          etag: "a".repeat(64),
+          is_kanban: true,
+          frontmatter: { "kanban-plugin": "basic" },
+          columns: [
+            {
+              index: 0,
+              title: "Backlog",
+              heading_line: 4,
+              cards: [{ line_number: 5, checked: false, status: " ", text: "Ship Kanban", tags: ["ui"], due_date: null }],
+            },
+            { index: 1, title: "In Progress", heading_line: 7, cards: [] },
+          ],
+        }),
+      } as Response;
+    });
+
+    render(
+      <MatrixScrambleProvider>
+        <KanbanBoard vaultId="demo" notePath="Board.md" onBoardMutated={() => {}} />
+      </MatrixScrambleProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Ship Kanban")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTitle("Move card right"));
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining("/kanban/move"),
+        expect.anything()
+      );
+    });
+  });
+});

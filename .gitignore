@@ -27,6 +27,8 @@ frontend/.vite/
 
 # Rust / Tauri
 src-tauri/target/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
 
 # Vault local caches, databases & secrets
 .aim-md/

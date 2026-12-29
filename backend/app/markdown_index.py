@@ -686,6 +686,57 @@ class MarkdownIndex:
             rows = conn.execute("SELECT path, title, sha256, body FROM notes ORDER BY path;").fetchall()
             return [dict(r) for r in rows]
 
+    def list_notes_for_query(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            note_rows = conn.execute(
+                "SELECT path, stem, title, mtime_ns, size_bytes, frontmatter_json FROM notes ORDER BY path;"
+            ).fetchall()
+            tag_rows = conn.execute("SELECT path, tag FROM tags ORDER BY tag;").fetchall()
+            task_rows = conn.execute(
+                """
+                SELECT path,
+                       COUNT(*) AS total,
+                       SUM(CASE WHEN checked = 0 THEN 1 ELSE 0 END) AS open_cnt,
+                       SUM(CASE WHEN checked = 1 THEN 1 ELSE 0 END) AS done_cnt
+                FROM tasks
+                GROUP BY path;
+                """
+            ).fetchall()
+
+        tags_by_path: dict[str, list[str]] = {}
+        for tr in tag_rows:
+            tags_by_path.setdefault(tr["path"], []).append(tr["tag"])
+
+        tasks_by_path: dict[str, tuple[int, int, int]] = {}
+        for tkr in task_rows:
+            tasks_by_path[tkr["path"]] = (
+                int(tkr["total"] or 0),
+                int(tkr["open_cnt"] or 0),
+                int(tkr["done_cnt"] or 0),
+            )
+
+        records: list[dict[str, Any]] = []
+        for nr in note_rows:
+            p = nr["path"]
+            t_total, t_open, t_done = tasks_by_path.get(p, (0, 0, 0))
+            fm = json.loads(nr["frontmatter_json"])
+            folder = p.rsplit("/", 1)[0] if "/" in p else ""
+            records.append({
+                "path": p,
+                "name": nr["stem"],
+                "stem": nr["stem"],
+                "folder": folder,
+                "title": nr["title"],
+                "mtime_ms": int(nr["mtime_ns"] // 1_000_000),
+                "size_bytes": int(nr["size_bytes"]),
+                "tags": tags_by_path.get(p, []),
+                "tasks_total": t_total,
+                "tasks_open": t_open,
+                "tasks_done": t_done,
+                "frontmatter": fm,
+            })
+        return records
+
     def search_fts(self, query: str, limit: int = 25) -> list[dict[str, Any]]:
         q = query.strip()
         with self._lock, self._connect() as conn:

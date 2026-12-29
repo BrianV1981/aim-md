@@ -113,6 +113,88 @@ export interface SearchResponse {
   results: SearchHit[];
 }
 
+export interface QueryExecutionResponse {
+  view: "table" | "list" | "cards" | "tasks";
+  columns?: string[];
+  rows?: Array<Record<string, unknown> & { path: string; title: string }>;
+  tasks?: TaskItem[];
+  count: number;
+}
+
+export interface KanbanCardItem {
+  line_number: number;
+  checked: boolean;
+  status: string;
+  text: string;
+  tags: string[];
+  due_date: string | null;
+}
+
+export interface KanbanColumnItem {
+  index: number;
+  title: string;
+  heading_line: number;
+  cards: KanbanCardItem[];
+}
+
+export interface KanbanBoardResponse {
+  path: string;
+  title: string;
+  etag: string;
+  is_kanban: boolean;
+  frontmatter: Record<string, unknown>;
+  columns: KanbanColumnItem[];
+}
+
+export interface MediaBookmarkItem {
+  offset_ms: number;
+  timestamp: string;
+  label: string;
+  created_at_iso: string | null;
+  photo_path: string | null;
+  photo_url: string | null;
+}
+
+export interface AudioSidecarInfo {
+  schema_version: string;
+  recorder: string;
+  source_type: string;
+  direction: string;
+  phone_number: string | null;
+  contact_name: string | null;
+  voip_app: string | null;
+  started_at_iso: string | null;
+  duration_ms: number;
+  codec: string;
+  sample_rate_hz: number;
+  bitrate_bps: number;
+  sha256: string | null;
+  integrity_verified: boolean | null;
+  location: {
+    lat: number;
+    lon: number;
+    accuracy_m: number | null;
+    label: string | null;
+  } | null;
+  provenance: {
+    chain_seq: number;
+    prev_sha256: string;
+    chain_hash: string;
+  } | null;
+  bookmarks: MediaBookmarkItem[];
+  notes: string;
+}
+
+export interface MediaInspectResponse {
+  kind: "audio" | "image";
+  path: string;
+  filename: string;
+  mime_type: string;
+  size_bytes: number;
+  stream_url: string;
+  sidecar: AudioSidecarInfo | null;
+}
+
 export class ConflictHttpError extends Error {
   currentEtag: string | null;
   currentContent: string | null;
@@ -235,4 +317,66 @@ export const aimApi = {
     requestJson<SearchResponse>(
       `/api/vaults/${vaultId}/search?q=${encodeURIComponent(q)}&semantic=${semantic ? "true" : "false"}`
     ),
+
+  executeQuery: (vaultId: string, query: string, syntax: "aim-query" | "dataview" = "aim-query") =>
+    requestJson<QueryExecutionResponse>(`/api/vaults/${vaultId}/query`, {
+      method: "POST",
+      body: JSON.stringify({ query, syntax }),
+    }),
+
+  getKanbanBoard: (vaultId: string, path: string) =>
+    requestJson<KanbanBoardResponse>(`/api/vaults/${vaultId}/kanban?path=${encodeURIComponent(path)}`),
+
+  moveKanbanCard: (
+    vaultId: string,
+    payload: {
+      path: string;
+      card_line_number: number;
+      target_column_index: number;
+      target_position?: number;
+      expected_etag?: string;
+    }
+  ) =>
+    requestJson<KanbanBoardResponse>(`/api/vaults/${vaultId}/kanban/move`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  addKanbanCard: (
+    vaultId: string,
+    payload: { path: string; column_index: number; text: string; checked?: boolean; expected_etag?: string }
+  ) =>
+    requestJson<KanbanBoardResponse>(`/api/vaults/${vaultId}/kanban/add-card`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  addKanbanColumn: (
+    vaultId: string,
+    payload: { path: string; title: string; expected_etag?: string }
+  ) =>
+    requestJson<KanbanBoardResponse>(`/api/vaults/${vaultId}/kanban/add-column`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  inspectMedia: (vaultId: string, path: string, sourceNote?: string) => {
+    const qs = new URLSearchParams({ path });
+    if (sourceNote) qs.set("source_note", sourceNote);
+    return requestJson<MediaInspectResponse>(`/api/vaults/${vaultId}/media/inspect?${qs.toString()}`);
+  },
+
+  getTasksFiltered: (
+    vaultId: string,
+    params?: { checked?: boolean | null; tag?: string | null; folder?: string | null }
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.checked !== undefined && params.checked !== null) {
+      qs.set("checked", String(params.checked));
+    }
+    if (params?.tag) qs.set("tag", params.tag);
+    if (params?.folder) qs.set("folder", params.folder);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<{ tasks: TaskItem[] }>(`/api/vaults/${vaultId}/tasks${suffix}`);
+  },
 };

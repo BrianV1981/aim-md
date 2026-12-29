@@ -17,7 +17,10 @@ from pydantic import BaseModel, Field
 
 from app import __version__
 from app.calendar_engine import CalendarEngine
+from app.kanban_engine import KanbanEngine
 from app.markdown_index import MarkdownIndex
+from app.media_bridge import MediaBridge
+from app.query_engine import QueryEngine
 from app.semantic_search import EmbedFn, SemanticSearchEngine
 from app.vault_fs import (
     ConcurrencyConflictError,
@@ -67,6 +70,33 @@ class ExpandTemplateRequest(BaseModel):
     title: str | None = None
 
 
+class ExecuteQueryRequest(BaseModel):
+    query: str
+    syntax: str = "aim-query"
+
+
+class KanbanMoveRequest(BaseModel):
+    path: str
+    card_line_number: int = Field(ge=1)
+    target_column_index: int = Field(ge=0)
+    target_position: int | None = None
+    expected_etag: str | None = None
+
+
+class KanbanAddCardRequest(BaseModel):
+    path: str
+    column_index: int = Field(ge=0)
+    text: str
+    checked: bool = False
+    expected_etag: str | None = None
+
+
+class KanbanAddColumnRequest(BaseModel):
+    path: str
+    title: str
+    expected_etag: str | None = None
+
+
 class VaultRuntime:
     """Per-vault runtime bundle holding VaultFS, SQLite FTS5, Calendar, LanceDB, and Watchdog."""
 
@@ -82,6 +112,9 @@ class VaultRuntime:
             templates_folder=config.templates_folder,
         )
         self.semantic = SemanticSearchEngine(config.path, self.index, embed_fn=embed_fn)
+        self.query = QueryEngine(self.index)
+        self.kanban = KanbanEngine(self.fs, self.index)
+        self.media = MediaBridge(self.fs)
         self.subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._loop = loop
         self.watcher = VaultWatcher(config.path, on_change=self._on_fs_event)
@@ -487,6 +520,155 @@ def create_app(
             except Exception:
                 semantic_ok = False
         return {**stats, "semantic_indexed": semantic_ok, "semantic_chunks": semantic_chunks}
+
+    @app.post("/api/vaults/{vault_id}/query")
+    def execute_query(vault_id: str, req: ExecuteQueryRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            return rt.query.execute(req.query, syntax=req.syntax)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/vaults/{vault_id}/kanban")
+    def read_kanban_board(vault_id: str, path: str = Query(...)) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            return rt.kanban.read_board(path)
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.post("/api/vaults/{vault_id}/kanban/move")
+    def move_kanban_card(vault_id: str, req: KanbanMoveRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            return rt.kanban.move_card(
+                req.path,
+                card_line_number=req.card_line_number,
+                target_column_index=req.target_column_index,
+                target_position=req.target_position,
+                expected_etag=req.expected_etag,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.post("/api/vaults/{vault_id}/kanban/add-card")
+    def add_kanban_card(vault_id: str, req: KanbanAddCardRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            return rt.kanban.add_card(
+                req.path,
+                column_index=req.column_index,
+                text=req.text,
+                checked=req.checked,
+                expected_etag=req.expected_etag,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.post("/api/vaults/{vault_id}/kanban/add-column")
+    def add_kanban_column(vault_id: str, req: KanbanAddColumnRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            return rt.kanban.add_column(
+                req.path,
+                title=req.title,
+                expected_etag=req.expected_etag,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.get("/api/vaults/{vault_id}/media/inspect")
+    def inspect_vault_media(
+        vault_id: str,
+        path: str = Query(...),
+        source_note: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            info = rt.media.inspect_media(path, source_note_path=source_note)
+            info["stream_url"] = f"/api/vaults/{vault_id}/media/raw?path={info['path']}"
+            if info.get("sidecar") and info["sidecar"].get("bookmarks"):
+                for bm in info["sidecar"]["bookmarks"]:
+                    if bm.get("photo_path"):
+                        bm["photo_url"] = f"/api/vaults/{vault_id}/media/raw?path={bm['photo_path']}"
+                    else:
+                        bm["photo_url"] = None
+            return info
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.get("/api/vaults/{vault_id}/media/raw")
+    def stream_vault_media(
+        vault_id: str,
+        path: str = Query(...),
+        source_note: str | None = Query(default=None),
+        range_header: str | None = Header(default=None, alias="Range"),
+    ) -> Response:
+        rt = get_runtime(vault_id)
+        try:
+            abs_path = rt.media.resolve_media_path(path, source_note_path=source_note)
+            mime_type, _ = rt.media.get_mime_and_kind(abs_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+        total_size = abs_path.stat().st_size
+        base_headers = {
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "private, max-age=60",
+        }
+
+        if range_header and range_header.strip().lower().startswith("bytes="):
+            range_spec = range_header.strip()[6:].split(",")[0].strip()
+            if "-" in range_spec:
+                start_s, end_s = range_spec.split("-", 1)
+                try:
+                    if start_s == "":
+                        suffix_len = int(end_s)
+                        start = max(0, total_size - suffix_len)
+                        end = total_size - 1
+                    else:
+                        start = int(start_s)
+                        end = int(end_s) if end_s else total_size - 1
+                except ValueError:
+                    start, end = 0, total_size - 1
+
+                if total_size == 0 or start >= total_size or start < 0 or end < start:
+                    return Response(
+                        status_code=416,
+                        headers={**base_headers, "Content-Range": f"bytes */{total_size}"},
+                    )
+                end = min(end, total_size - 1)
+                chunk_len = end - start + 1
+                with open(abs_path, "rb") as fh:
+                    fh.seek(start)
+                    chunk = fh.read(chunk_len)
+                return Response(
+                    content=chunk,
+                    status_code=206,
+                    media_type=mime_type,
+                    headers={
+                        **base_headers,
+                        "Content-Range": f"bytes {start}-{end}/{total_size}",
+                        "Content-Length": str(len(chunk)),
+                    },
+                )
+
+        return Response(
+            content=abs_path.read_bytes(),
+            status_code=200,
+            media_type=mime_type,
+            headers={**base_headers, "Content-Length": str(total_size)},
+        )
 
     @app.websocket("/ws/vaults/{vault_id}")
     async def vault_websocket(websocket: WebSocket, vault_id: str) -> None:

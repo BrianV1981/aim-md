@@ -149,3 +149,19 @@ def test_aim_md_cli_commands(tmp_path: Path) -> None:
     assert res_daily.exit_code == 0, res_daily.output
     daily_payload = json.loads(res_daily.output)
     assert "CLI captured note" in daily_payload["content"]
+
+    res_tasks = runner.invoke(
+        cli,
+        ["tasks", "--status", "open", "--vault", str(vault_dir), "--json"],
+        env=env,
+    )
+    assert res_tasks.exit_code == 0, res_tasks.output
+    assert json.loads(res_tasks.output)["count"] == 2
+
+    res_query = runner.invoke(
+        cli,
+        ["query", "TABLE title, path", "--syntax", "dataview", "--vault", str(vault_dir), "--json"],
+        env=env,
+    )
+    assert res_query.exit_code == 0, res_query.output
+    assert json.loads(res_query.output)["count"] == 3

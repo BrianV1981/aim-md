@@ -1,8 +1,12 @@
 import React from "react";
+import { isMediaEmbedTarget, MediaEmbedCard, MmsPhotoStrip } from "./MediaEmbedCard";
+import { QueryBlockCard } from "./QueryBlockCard";
 
 function renderInlineTokens(
   text: string,
-  onOpenWikilink: (target: string) => void
+  onOpenWikilink: (target: string) => void,
+  vaultId?: string | null,
+  notePath?: string
 ): React.ReactNode[] {
   const tokenRegex =
     /(!?\[\[[^\]]+\]\]|`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\)|(?:^|\s)#[A-Za-z][A-Za-z0-9_/\-]*)/g;
@@ -22,17 +26,30 @@ function renderInlineTokens(
       const inner = raw.slice(isEmbed ? 3 : 2, -2);
       const [targetAndHeading, alias] = inner.split("|");
       const [target, heading] = targetAndHeading.split("#");
-      const label = alias || (heading ? `${target} § ${heading}` : target);
-      parts.push(
-        <button
-          key={key}
-          type="button"
-          className="aim-preview-wikilink"
-          onClick={() => onOpenWikilink(target.trim())}
-        >
-          {isEmbed ? `📎 ${label}` : `[[${label}]]`}
-        </button>
-      );
+      const trimmedTarget = target.trim();
+      const mediaKind = isEmbed ? isMediaEmbedTarget(trimmedTarget) : null;
+      if (isEmbed && mediaKind && vaultId) {
+        parts.push(
+          <MediaEmbedCard
+            key={key}
+            vaultId={vaultId}
+            target={trimmedTarget}
+            sourceNotePath={notePath || ""}
+          />
+        );
+      } else {
+        const label = alias || (heading ? `${target} § ${heading}` : target);
+        parts.push(
+          <button
+            key={key}
+            type="button"
+            className="aim-preview-wikilink"
+            onClick={() => onOpenWikilink(trimmedTarget)}
+          >
+            {isEmbed ? `📎 ${label}` : `[[${label}]]`}
+          </button>
+        );
+      }
     } else if (raw.startsWith("`") && raw.endsWith("`")) {
       parts.push(
         <code key={key} className="aim-preview-inline-code">
@@ -79,10 +96,23 @@ function renderInlineTokens(
 
 export const MarkdownPreview: React.FC<{
   content: string;
+  vaultId?: string | null;
+  notePath?: string;
   readOnly?: boolean;
   onOpenWikilink: (target: string) => void;
+  onOpenNote?: (path: string) => void;
   onToggleTaskLine: (lineNumber: number) => void;
-}> = ({ content, readOnly = false, onOpenWikilink, onToggleTaskLine }) => {
+  onToggleVaultTask?: (path: string, lineNumber: number) => void;
+}> = ({
+  content,
+  vaultId = null,
+  notePath = "",
+  readOnly = false,
+  onOpenWikilink,
+  onOpenNote,
+  onToggleTaskLine,
+  onToggleVaultTask,
+}) => {
   // Strip top YAML frontmatter block while tracking real 1-based line offsets
   let body = content;
   let lineOffset = 0;
@@ -105,10 +135,11 @@ export const MarkdownPreview: React.FC<{
       continue;
     }
 
-    // Fenced code block
+    // Fenced code block (or live aim-query / dataview block)
     const fenceMatch = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
     if (fenceMatch) {
       const lang = fenceMatch[2].trim();
+      const langLow = lang.toLowerCase();
       const codeLines: string[] = [];
       i++;
       while (i < lines.length && !/^[ \t]*(`{3,}|~{3,})/.test(lines[i])) {
@@ -116,15 +147,72 @@ export const MarkdownPreview: React.FC<{
         i++;
       }
       i++;
-      elements.push(
-        <div key={`code-${realLineNo}`} className="aim-preview-codeblock">
-          {lang && <div className="aim-preview-codelang">{lang}</div>}
-          <pre>
-            <code>{codeLines.join("\n")}</code>
-          </pre>
-        </div>
-      );
+      if ((langLow === "aim-query" || langLow === "dataview") && vaultId) {
+        elements.push(
+          <QueryBlockCard
+            key={`query-${realLineNo}`}
+            vaultId={vaultId}
+            queryText={codeLines.join("\n")}
+            syntax={langLow as "aim-query" | "dataview"}
+            readOnly={readOnly}
+            onOpenNote={(p) => (onOpenNote ? onOpenNote(p) : onOpenWikilink(p))}
+            onToggleTask={(p, ln) =>
+              onToggleVaultTask ? onToggleVaultTask(p, ln) : onToggleTaskLine(ln)
+            }
+          />
+        );
+      } else {
+        elements.push(
+          <div key={`code-${realLineNo}`} className="aim-preview-codeblock">
+            {lang && <div className="aim-preview-codelang">{lang}</div>}
+            <pre>
+              <code>{codeLines.join("\n")}</code>
+            </pre>
+          </div>
+        );
+      }
       continue;
+    }
+
+    // Standalone MMS / photo gallery strip (2+ image embeds on one or consecutive lines)
+    if (vaultId && /^(\s*!\[\[[^\]]+\]\]\s*)+$/.test(line)) {
+      const extractEmbedTargets = (ln: string) =>
+        Array.from(ln.matchAll(/!\[\[([^\]|#]+)(?:[^\]]*)\]\]/g)).map((m) => m[1].trim());
+      const firstTargets = extractEmbedTargets(line);
+      if (firstTargets.length > 0 && firstTargets.every((t) => isMediaEmbedTarget(t) === "image")) {
+        const allImgTargets = [...firstTargets];
+        let lookahead = i + 1;
+        while (lookahead < lines.length && /^(\s*!\[\[[^\]]+\]\]\s*)+$/.test(lines[lookahead])) {
+          const nextTargets = extractEmbedTargets(lines[lookahead]);
+          if (nextTargets.length > 0 && nextTargets.every((t) => isMediaEmbedTarget(t) === "image")) {
+            allImgTargets.push(...nextTargets);
+            lookahead++;
+          } else {
+            break;
+          }
+        }
+        i = lookahead;
+        if (allImgTargets.length > 1) {
+          elements.push(
+            <MmsPhotoStrip
+              key={`mms-${realLineNo}`}
+              vaultId={vaultId}
+              targets={allImgTargets}
+              sourceNotePath={notePath}
+            />
+          );
+        } else {
+          elements.push(
+            <MediaEmbedCard
+              key={`img-${realLineNo}`}
+              vaultId={vaultId}
+              target={allImgTargets[0]}
+              sourceNotePath={notePath}
+            />
+          );
+        }
+        continue;
+      }
     }
 
     // Headings
@@ -248,9 +336,9 @@ export const MarkdownPreview: React.FC<{
     }
 
     elements.push(
-      <p key={`p-${realLineNo}`} className="aim-preview-p">
-        {renderInlineTokens(line, onOpenWikilink)}
-      </p>
+      <div key={`p-${realLineNo}`} className="aim-preview-p">
+        {renderInlineTokens(line, onOpenWikilink, vaultId, notePath)}
+      </div>
     );
     i++;
   }

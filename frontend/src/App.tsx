@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays,
+  CheckSquare,
   FilePlus2,
   FileText,
   Folder,
@@ -25,6 +26,7 @@ import {
 } from "./api/client";
 import { CalendarWidget } from "./components/CalendarWidget";
 import { CodeMirrorEditor } from "./components/CodeMirrorEditor";
+import { KanbanBoard } from "./components/KanbanBoard";
 import { MarkdownPreview } from "./components/MarkdownPreview";
 import {
   CoffeeSupportCard,
@@ -35,6 +37,7 @@ import {
 } from "./components/MatrixControls";
 import { QuickSwitcherModal } from "./components/QuickSwitcherModal";
 import { RightInspector } from "./components/RightInspector";
+import { TasksModal } from "./components/TasksModal";
 import { useMatrixPulse } from "./theme/scramble";
 import { AIM_THEMES, AimThemeKey, applyAimTheme, loadStoredTheme } from "./theme/themes";
 
@@ -112,7 +115,8 @@ export const App: React.FC = () => {
     serverContent: string | null;
   } | null>(null);
 
-  const [editorMode, setEditorMode] = useState<"live" | "split" | "read">("live");
+  const [editorMode, setEditorMode] = useState<"live" | "split" | "read" | "kanban">("live");
+  const [tasksModalOpen, setTasksModalOpen] = useState(false);
   const [jumpToLine, setJumpToLine] = useState<{ line: number; nonce: number } | null>(null);
 
   const [backlinks, setBacklinks] = useState<BacklinksResponse | null>(null);
@@ -178,6 +182,12 @@ export const App: React.FC = () => {
       setDraftContent(note.content);
       latestEtagRef.current = note.etag;
       setConflictData(null);
+      const isKanbanFm = Boolean(note.frontmatter?.["kanban"] || note.frontmatter?.["kanban-plugin"]);
+      if (isKanbanFm) {
+        setEditorMode("kanban");
+      } else {
+        setEditorMode((prev) => (prev === "kanban" ? "live" : prev));
+      }
       const vaultObj = vaults.find((v) => v.id === vid);
       setSaveState(vaultObj?.read_only ? "readonly" : "saved");
 
@@ -516,6 +526,13 @@ export const App: React.FC = () => {
 
         <div className="aim-topbar-actions">
           <MatrixButton
+            label={`TASKS (${vaultTasks.filter((t) => !t.checked).length})`}
+            variant="outline"
+            icon={<CheckSquare size={13} />}
+            disabled={!activeVaultId}
+            onClick={() => setTasksModalOpen(true)}
+          />
+          <MatrixButton
             label="TODAY"
             variant="outline"
             icon={<CalendarDays size={13} />}
@@ -667,7 +684,7 @@ export const App: React.FC = () => {
                   </span>
 
                   <div className="aim-seg-group" role="group" aria-label="Editor View Mode">
-                    {(["live", "split", "read"] as const).map((m) => (
+                    {(["live", "split", "read", "kanban"] as const).map((m) => (
                       <button
                         key={m}
                         type="button"
@@ -754,9 +771,24 @@ export const App: React.FC = () => {
                 {(editorMode === "read" || editorMode === "split") && (
                   <MarkdownPreview
                     content={draftContent}
+                    vaultId={activeVaultId}
+                    notePath={activeNote.path}
                     readOnly={Boolean(activeVault?.read_only)}
                     onOpenWikilink={handleOpenWikilink}
+                    onOpenNote={(p) => openNote(p)}
                     onToggleTaskLine={(line) => handleToggleTask(activeNote.path, line)}
+                    onToggleVaultTask={(p, ln) => handleToggleTask(p, ln)}
+                  />
+                )}
+                {editorMode === "kanban" && activeVaultId && (
+                  <KanbanBoard
+                    vaultId={activeVaultId}
+                    notePath={activeNote.path}
+                    readOnly={Boolean(activeVault?.read_only)}
+                    onBoardMutated={async () => {
+                      await openNote(activeNote.path);
+                      await refreshVaultSidebars(activeVaultId, activeNote.path);
+                    }}
                   />
                 )}
               </div>
@@ -803,6 +835,17 @@ export const App: React.FC = () => {
         onClose={() => setQuickOpen(false)}
         onSelectNote={(p) => openNote(p)}
         onCreateNote={handleCreateNote}
+      />
+
+      {/* Global Task Rollup Modal */}
+      <TasksModal
+        open={tasksModalOpen}
+        tasks={vaultTasks}
+        tags={tags}
+        readOnly={Boolean(activeVault?.read_only)}
+        onClose={() => setTasksModalOpen(false)}
+        onToggleTask={handleToggleTask}
+        onOpenNote={(p) => openNote(p)}
       />
 
       {/* Sovereign Hero, 6-Theme Switcher & Buy Me a Coffee Modal */}
