@@ -1,6 +1,6 @@
 # A.I.M. MD (`aim-md`) — Architecture & Bulletproof Master Plan (`v0.1.0 → v0.4.0`)
 
-> **Created:** 2026-12-28 | **Status:** Phase 1 (`v0.1.0`) & Phase 2 (`v0.2.0`) Shipped on `main` (`https://github.com/BrianV1981/aim-md`) | Phase 3 (`v0.3.0`) Next
+> **Created:** 2026-12-28 | **Status:** Phase 1 (`v0.1.0`), Phase 2 (`v0.2.0`), & Phase 3 (`v0.3.0`) Shipped on `main` (`https://github.com/BrianV1981/aim-md`) | Phase 4 (`v0.4.0`) Next
 
 ---
 
@@ -72,14 +72,14 @@ aim-md/
 - **Native A.I.M. Ecosystem Media Bridge (`media_bridge.py` + `MediaEmbedCard.tsx`):** Exact `SidecarMetadataModels.kt` Schema v2.1 `.props/<stem>.json` + legacy TalkerACR parser with SHA-256 integrity & provenance chain verification, GPS geotag pills, clickable timestamp bookmarks with `.props/media/<stem>_<offset_ms>.*` evidence thumbnails, HTTP `206 Partial Content` byte-range streaming for instant `<audio>` seek, and `aim-mobile-backup` MMS photo strips.
 - **Tauri v2 Native Desktop Wrapper (`desktop/src-tauri/`):** Rust/WebView2 native executable (`2/2` Cargo unit tests passing, `.cargo/config.toml` `incompatible-rust-versions = "fallback"` MSRV lock) auto-attaching to or spawning the local Python FastAPI daemon with `CREATE_NO_WINDOW` and graceful exit teardown.
 
-### Phase 3 (`v0.3.0`) — Zero-Paywall Multi-Device Sync Engine (`$0` Forever)
-- **Pluggable Free Sync Transports:**
-  1. **LAN / Tailscale Direct Peer Sync** (HTTP/WebSocket delta manifest sync — fast local-first default).
-  2. **WebDAV** (Nextcloud, Synology NAS, OwnCloud).
-  3. **S3-Compatible** (Cloudflare R2, Backblaze B2, MinIO, AWS S3 via SigV4).
-  4. **Git** (`git pull --rebase` / automated commit & push to private GitHub/Gitea).
-- **Conflict-Safe Offline Editing:** IndexedDB offline draft queue in the mobile PWA + deterministic 3-way line merge (`diff3`) on reconnect + automatic `.conflict-<device>-<ts>.md` fallback so edits are never lost.
-- **Optional `AIMENC1` End-to-End Encryption:** Exact wire-format parity with `aim-mobile-backup`'s `BundleEncryptor` (`PBKDF2-HMAC-SHA256` 210k + `AES-256-GCM`) for untrusted cloud buckets.
+### Phase 3 (`v0.3.0`) — Zero-Paywall Multi-Device Sync Engine (`$0` Forever — ✅ SHIPPED)
+- **Pluggable Free Sync Transports (`sync_engine.py` + `sigv4.py` + `SyncModal.tsx` + `aim-md sync`):**
+  1. **LAN / Tailscale Direct Peer Sync (`LanPeerSyncTransport`):** Fast HTTP delta manifest sync directly between `aim-md` daemons (`/sync/peer/manifest` & `/sync/peer/note`) with optional `AIM_MD_PEER_TOKEN` Bearer auth.
+  2. **WebDAV (`WebDavSyncTransport`):** Standard `MKCOL`/`GET`/`PUT`/`DELETE` for Nextcloud, Synology NAS, and OwnCloud.
+  3. **S3-Compatible (`S3SyncTransport` + `sigv4.py`):** Pure-Python stdlib AWS Signature Version 4 (`AWS4-HMAC-SHA256`) matching `aim-mobile-backup`'s `AwsSigV4Signer.kt` for Cloudflare R2, Backblaze B2, MinIO, and AWS S3 with zero `boto3` bloat.
+  4. **Git (`GitSyncTransport`):** Surgical `git add -- <paths>`, automatic `.git/info/exclude` protection of `.aim-md/`, and `git pull --rebase --autostash` with clean abort recovery.
+- **Conflict-Safe Offline Editing (`merge_engine.py` + `offlineQueue.ts`):** Browser IndexedDB offline draft queue in the PWA (`aim-md-offline-v1`) preserving `base_etag` & `base_content` + deterministic pure-Python `diff3` 3-way line merge on reconnect + automatic `.conflict-<device>-<ts>.md` fallback so zero concurrent bytes are ever lost.
+- **Optional `AIMENC1` End-to-End Encryption (`crypto_aimenc1.py` + `aim-md encrypt/decrypt`):** Byte-for-byte wire parity with `aim-mobile-backup`'s `BundleEncryptor.kt` (`b"AIMENC1\x00"` 41-byte AAD-bound header + `PBKDF2-HMAC-SHA256` 210k + `AES-256-GCM`) with in-memory-only passphrase handling.
 
 ### Phase 4 (`v0.4.0`) — AI-Native Shared Brain & `aim-vault` Zero-Trust Integration
 - **Stdio MCP Server (`aim-md-mcp`):** Exposes safe, containment-guarded vault tools (`vault_search`, `vault_read`, `vault_daily_append`, `vault_query_tasks`, `vault_backlinks`) to any MCP-compatible agent harness.

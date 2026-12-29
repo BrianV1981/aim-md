@@ -1,8 +1,8 @@
 # A.I.M. MD (`aim-md`) — Engineering Handoff
 
-> **Updated:** 2026-12-28T23:38:00-05:00
+> **Updated:** 2026-12-29T00:51:00-05:00
 > **Updated by:** Antigravity (`fbdd15ff-0bf3-49fc-9490-699e37f43ce9`)
-> **Priority Mission:** Execute **Phase 3 (`v0.3.0`)** — Zero-Paywall Multi-Device Sync Engine (`LAN/Tailscale Direct Peer Sync`, `WebDAV`, `S3/R2 SigV4`, and `Git` backends + mobile PWA offline IndexedDB draft queue + deterministic `diff3` 3-way line merge + optional `AIMENC1` AES-256-GCM encryption)
+> **Priority Mission:** Execute **Phase 4 (`v0.4.0`)** — AI-Native Shared Brain & `aim-vault` Zero-Trust Integration (`aim-md-mcp` stdio MCP server, optional local AI Vault Sidebar via Ollama / `aim-connect` / `aim-vault` leases, and `aim-md publish` free static site HTML export)
 > **Operator:** Brian (`@BrianV1981`)
 
 ---
@@ -14,6 +14,7 @@
 | `088e159f` | Scaffolded `C:\Users\kingb\aim-md` with clean non-contributor J.O.S.H.U.A. OS (`v1.8.0` shared MCP engine), Apache-2.0 `LICENSE` + `NOTICE`, `.gitignore`, `README.md`, personalized `AGENTS.md` (5 hard invariants), seeded `memory-wiki/` (`index.md`, `log.md`, `pages/architecture_and_master_plan.md`, `pages/obsidian_plugin_demand_matrix.md`), verified `.\aim.ps1 doctor`, indexed LanceDB (`.\aim.ps1 index`), registered `aim-md` in A-Mail (`agy-desktop-sidecar`), and created clean initial `main` commit | ✅ RESOLVED |
 | `fbdd15ff` | Published public Apache-2.0 repo `BrianV1981/aim-md`, shipped **Phase 1 (`v0.1.0`, Issue `#1`)** via GitOps worktree: FastAPI multi-vault engine (`19/19` `pytest` tests: `vault_registry.py`, `vault_fs.py` with `realpath`/NTFS junction guard & SHA-256 ETag `409` concurrency, `markdown_index.py` UTF-8 BOM-safe YAML/wikilinks/tags/tasks + SQLite FTS5, `calendar_engine.py`, `semantic_search.py` LanceDB RRF hybrid search, `aim-md` CLI) + React/Vite/CodeMirror 6 6-Theme Emerald Matrix PWA (`4/4` `vitest` tests + live browser visual verification) | ✅ RESOLVED |
 | `fbdd15ff` | Shipped **Phase 2 (`v0.2.0`, Issue `#2`, `20b00ec`)** via GitOps worktree: `query_engine.py` (`aim-query` YAML + `dataview` DQL), `kanban_engine.py` (`## Column` / `- [ ] Card` atomic Kanban), `media_bridge.py` (`aim-recorder` Schema v2.1 `.props` bookmarks/photos/provenance/geotags + HTTP `206` byte-range audio streaming + MMS strips), `aim-md query` & `aim-md tasks` CLI (`24/24` `pytest` tests), frontend `QueryBlockCard`/`MediaEmbedCard`/`KanbanBoard`/`TasksModal` (`6/6` `vitest` tests + live browser QA), and `desktop/src-tauri/` Tauri v2 native desktop shell (`2/2` Cargo unit tests) | ✅ RESOLVED |
+| `fbdd15ff` | Shipped **Phase 3 (`v0.3.0`, Issue `#3`, `dfdfa36`)** via GitOps worktree: `crypto_aimenc1.py` (`AIMENC1\0` 41-byte AAD header + `PBKDF2-HMAC-SHA256` 210k + `AES-256-GCM`), `merge_engine.py` (`diff3` 3-way merge + conflict-copy fallback), `sigv4.py` (AWS SigV4), `sync_engine.py` (LAN/Tailscale Peer, WebDAV, S3/R2, Git + `aim-md sync` & `aim-md encrypt/decrypt` CLI, `34/34` `pytest` tests), and frontend IndexedDB `offlineQueue.ts` + `SyncModal.tsx` (`8/8` `vitest` tests + live two-daemon peer sync browser QA) | ✅ RESOLVED |
 
 ---
 
@@ -59,7 +60,7 @@ Inside `.\aim.ps1 fix phase-1` (or GitHub Issue `#1` if remote is created):
 3. Native **A.I.M. Ecosystem Media Bridge**: inline audio player for `aim-recorder` `.m4a`/`.ogg`/`.flac` files parsing Schema v2.1 `.props/<stem>.json` clickable bookmarks, `.props/media/<stem>_<offset_ms>.jpg` photos, and geotags, plus `aim-mobile-backup` MMS photo strips.
 4. Package **Tauri v2** native desktop app (`desktop/`) wrapping the exact `frontend/` bundle.
 
-#### 3️⃣ Phase 3 (`v0.3.0`) — Zero-Paywall Multi-Device Sync (`$0` Forever)
+#### 3️⃣ Phase 3 (`v0.3.0`) — Zero-Paywall Multi-Device Sync (`$0` Forever) — ✅ SHIPPED (`dfdfa36`, Issue `#3`)
 1. Pluggable sync backends: **LAN/Tailscale Direct Peer Sync**, **WebDAV**, **S3/R2 (SigV4)**, and **Git**.
 2. Offline IndexedDB draft queue in mobile PWA + deterministic 3-way line merge (`diff3`) + `.conflict-<device>-<ts>.md` fallback.
 3. Optional **`AIMENC1` AES-256-GCM** encryption matching `aim-mobile-backup`'s open binary envelope format.
@@ -112,5 +113,5 @@ Inside `.\aim.ps1 fix phase-1` (or GitHub Issue `#1` if remote is created):
 
 ## 7. IMMEDIATE NEXT STEPS
 1. Run `.\aim.ps1 doctor`, `git status -sb`, and `aim-mail --mailbox-dir "C:\Users\kingb\.aim\mailbox" inbox aim-md --state active`.
-2. Open GitHub Issue `#3` for **Phase 3 (`v0.3.0`)** and spawn worktree `.\aim.ps1 fix 3`.
-3. Audit `C:\Users\kingb\aim-mobile-backup\app\src\main\java\com\example\smsbackuprestore\data\crypto\BundleEncryptor.kt` + `AwsSigV4Signer.kt` for exact `AIMENC1` AES-256-GCM and S3 SigV4 wire parity, then build `sync_engine.py` (LAN/Tailscale, WebDAV, S3/R2, Git + `diff3` 3-way merge) and PWA offline IndexedDB draft queue.
+2. Open GitHub Issue `#4` for **Phase 4 (`v0.4.0`)** and spawn worktree `.\aim.ps1 fix 4`.
+3. Build `mcp_server.py` (`aim-md-mcp` stdio MCP server using `fastmcp`), optional local AI Vault Sidebar (`aim-connect` / Ollama / `aim-vault` lease-brokered endpoints — zero plaintext `.env`), and `publish_engine.py` (`aim-md publish` free static HTML vault export replacing `$8/mo` Obsidian Publish).
