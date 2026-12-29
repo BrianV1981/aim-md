@@ -22,6 +22,8 @@ from app.sync_engine import (
     WebDavSyncTransport,
 )
 from app.crypto_aimenc1 import decrypt_file, encrypt_file
+from app.mcp_server import build_mcp_server
+from app.publish_engine import PublishEngine
 from app.vault_fs import VaultFS
 from app.vault_registry import VaultConfig, VaultRegistry
 
@@ -425,6 +427,65 @@ def decrypt_cmd(encrypted_file: str, output_file: str, passphrase_env: str) -> N
     except Exception as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Decrypted -> {out}")
+
+
+@cli.command("publish")
+@click.argument("output_dir")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--title", "site_title", default="A.I.M. MD Knowledge Base", show_default=True)
+@click.option("--tag", "filter_tag", default=None, help="Only publish notes carrying this #tag.")
+@click.option("--folder", "filter_folder", default=None, help="Only publish notes under this folder.")
+@click.option(
+    "--theme",
+    "default_theme",
+    type=click.Choice(["emerald", "oled", "light", "navy", "cyber", "amber"]),
+    default="emerald",
+    show_default=True,
+)
+@click.option("--json", "as_json", is_flag=True, default=False)
+def publish_cmd(
+    output_dir: str,
+    vault_arg: str | None,
+    site_title: str,
+    filter_tag: str | None,
+    filter_folder: str | None,
+    default_theme: str,
+    as_json: bool,
+) -> None:
+    """Export a vault into a zero-paywall 6-theme static HTML site ($0 Obsidian Publish replacement)."""
+    _, vc = _resolve_vault_context(vault_arg, read_only_override=True)
+    fs = VaultFS(vc.path, read_only=True)
+    idx = MarkdownIndex(vc.path)
+    publisher = PublishEngine(fs, idx)
+    try:
+        res = publisher.export_site(
+            output_dir=output_dir,
+            site_title=site_title,
+            filter_tag=filter_tag,
+            filter_folder=filter_folder,
+            default_theme=default_theme,
+        )
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        click.echo(json.dumps(res, indent=2))
+    else:
+        click.echo(
+            f"[publish] Exported {res['exported_notes']} notes -> {res['index_html']}"
+        )
+
+
+@cli.command("mcp")
+@click.option("--vault", "vault_path", default=None, help="Optional vault directory to activate.")
+@click.option("--read-only", is_flag=True, default=False, help="Mount --vault read-only.")
+def mcp_cmd(vault_path: str | None, read_only: bool) -> None:
+    """Run the containment-guarded `aim-md-mcp` stdio MCP server for AI agents."""
+    server, _ = build_mcp_server(
+        default_vault_path=vault_path,
+        default_vault_read_only=read_only,
+    )
+    server.run(transport="stdio")
 
 
 def main() -> None:

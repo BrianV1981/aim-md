@@ -487,3 +487,116 @@ describe("Phase 3 (v0.3.0): IndexedDB Offline Draft Queue & 4-Transport Sync Coc
     });
   });
 });
+
+describe("Phase 4 (v0.4.0): Local AI Vault Assistant & Free Static Site Publisher", () => {
+  it("renders AiAssistantTab auth badge, summarizes notes, and runs grounded RAG Q&A", async () => {
+    const { AiAssistantTab } = await import("../components/AiAssistantTab");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/ai/config")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            config: {
+              provider: "aim-vault-proxy",
+              base_url: "http://127.0.0.1:19400",
+              model: "llama3.2",
+              keyring_key: "openai-api-key",
+            },
+            auth_mode: "aim-vault-lease",
+          }),
+        } as Response;
+      }
+      if (url.includes("/ai/summarize")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            path: "Home.md",
+            mode: "local_extractive",
+            summary: "- Sovereign knowledge summary",
+          }),
+        } as Response;
+      }
+      if (url.includes("/ai/ask")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            mode: "llm",
+            answer: "Mesh sync uses [[TailscaleSync]].",
+            citations: [{ path: "TailscaleSync.md", title: "Tailscale Sync", snippet: "Mesh delta" }],
+          }),
+        } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as Response;
+    });
+
+    render(
+      <MatrixScrambleProvider>
+        <AiAssistantTab
+          vaultId="demo"
+          activeNotePath="Home.md"
+          activeNoteEtag={"a".repeat(64)}
+          readOnly={false}
+          onOpenNote={() => {}}
+          onAppendTasksToNote={async () => {}}
+          onNoteMutated={async () => {}}
+        />
+      </MatrixScrambleProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/AUTH: AIM-VAULT-LEASE/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("SUMMARIZE"));
+    await waitFor(() => {
+      expect(screen.getByTestId("ai-summary-card")).toHaveTextContent("Sovereign knowledge summary");
+    });
+
+    fireEvent.change(screen.getByPlaceholderText(/Ask a question across your vault/i), {
+      target: { value: "How does sync work?" },
+    });
+    fireEvent.click(screen.getByText("ASK VAULT"));
+    await waitFor(() => {
+      expect(screen.getByTestId("ai-qa-card")).toHaveTextContent("Mesh sync uses [[TailscaleSync]].");
+    });
+  });
+
+  it("exports static 6-theme HTML site via PublishModal", async () => {
+    const { PublishModal } = await import("../components/PublishModal");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        output_dir: "C:/Sites/public-wiki",
+        site_title: "A.I.M. MD Knowledge Base",
+        exported_notes: 5,
+        index_html: "C:/Sites/public-wiki/index.html",
+        generated_at: "2026-12-29T16:00:00Z",
+      }),
+    } as Response);
+
+    render(
+      <MatrixScrambleProvider>
+        <PublishModal
+          open={true}
+          vaultId="demo"
+          defaultTheme="emerald"
+          onClose={() => {}}
+        />
+      </MatrixScrambleProvider>
+    );
+
+    fireEvent.change(screen.getByPlaceholderText(/Target Output Directory/i), {
+      target: { value: "C:/Sites/public-wiki" },
+    });
+    fireEvent.click(screen.getByText("EXPORT STATIC SITE"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("publish-receipt")).toHaveTextContent("EXPORTED 5 NOTES");
+    });
+  });
+});

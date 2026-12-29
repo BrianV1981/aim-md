@@ -1800,3 +1800,35 @@ body,
   border-radius: 10px;
   padding: 10px 12px;
 }
+
+/* ============================================================================
+   Phase 4 (v0.4.0): Local AI Vault Assistant & Static Site Publisher
+   ============================================================================ */
+
+.aim-ai-settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--aim-card);
+  border: 1px solid var(--aim-border-strong);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.aim-ai-result-card {
+  margin-top: 10px;
+  background: var(--aim-card);
+  border: 1px solid var(--aim-border-strong);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.aim-ai-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--aim-text-secondary);
+}

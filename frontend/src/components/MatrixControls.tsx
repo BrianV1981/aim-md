@@ -174,7 +174,7 @@ export const CoffeeSupportCard: React.FC = () => {
   const { pulseMatrix } = useMatrixPulse();
   return (
     <div className="aim-coffee-card">
-      <div className="aim-coffee-header">A.I.M. MD v0.3.0 · SOVEREIGN ECOSYSTEM</div>
+      <div className="aim-coffee-header">A.I.M. MD v0.4.0 · SOVEREIGN ECOSYSTEM</div>
       <p className="aim-coffee-desc">
         100% free, open-source, zero telemetry, and zero subscription paywalls forever. Fuel
         independent sovereign software development:

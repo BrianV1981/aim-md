@@ -17,10 +17,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app import __version__
+from app.ai_assistant import AiVaultAssistant
 from app.calendar_engine import CalendarEngine
 from app.kanban_engine import KanbanEngine
 from app.markdown_index import MarkdownIndex
 from app.media_bridge import MediaBridge
+from app.publish_engine import PublishEngine
 from app.query_engine import QueryEngine
 from app.semantic_search import EmbedFn, SemanticSearchEngine
 from app.sync_engine import (
@@ -151,6 +153,38 @@ class SyncRunRequest(BaseModel):
     secret_access_key: str | None = None
 
 
+class AiConfigRequest(BaseModel):
+    provider: str = "ollama"
+    base_url: str = "http://127.0.0.1:11434"
+    model: str = "llama3.2"
+    keyring_key: str = "openai-api-key"
+
+
+class AiNoteActionRequest(BaseModel):
+    path: str
+    ephemeral_token: str | None = None
+
+
+class AiApplyLinksRequest(BaseModel):
+    path: str
+    target_paths: list[str]
+    expected_etag: str | None = None
+
+
+class AiAskRequest(BaseModel):
+    question: str
+    limit: int = Field(default=5, ge=1, le=20)
+    ephemeral_token: str | None = None
+
+
+class PublishSiteRequest(BaseModel):
+    output_dir: str
+    site_title: str = "A.I.M. MD Knowledge Base"
+    filter_tag: str | None = None
+    filter_folder: str | None = None
+    default_theme: str = "emerald"
+
+
 class VaultRuntime:
     """Per-vault runtime bundle holding VaultFS, SQLite FTS5, Calendar, LanceDB, and Watchdog."""
 
@@ -170,6 +204,8 @@ class VaultRuntime:
         self.kanban = KanbanEngine(self.fs, self.index)
         self.media = MediaBridge(self.fs)
         self.sync = SyncEngine(self.fs, self.index)
+        self.ai = AiVaultAssistant(self.fs, self.index, self.semantic)
+        self.publisher = PublishEngine(self.fs, self.index)
         self.subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._loop = loop
         self.watcher = VaultWatcher(config.path, on_change=self._on_fs_event)
@@ -868,6 +904,83 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.get("/api/vaults/{vault_id}/ai/config")
+    def get_ai_config(vault_id: str) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        cfg = rt.ai.load_config()
+        creds = rt.ai.broker.resolve_llm_credentials(
+            provider=cfg["provider"],
+            keyring_key=cfg["keyring_key"],
+        )
+        return {"config": cfg, "auth_mode": creds["mode"]}
+
+    @app.put("/api/vaults/{vault_id}/ai/config")
+    def update_ai_config(vault_id: str, req: AiConfigRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        saved = rt.ai.save_config(req.model_dump())
+        creds = rt.ai.broker.resolve_llm_credentials(
+            provider=saved["provider"],
+            keyring_key=saved["keyring_key"],
+        )
+        return {"config": saved, "auth_mode": creds["mode"]}
+
+    @app.post("/api/vaults/{vault_id}/ai/summarize")
+    def ai_summarize_note(vault_id: str, req: AiNoteActionRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            return rt.ai.summarize_note(req.path, ephemeral_token=req.ephemeral_token)
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.post("/api/vaults/{vault_id}/ai/extract-tasks")
+    def ai_extract_tasks(vault_id: str, req: AiNoteActionRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            return rt.ai.extract_action_items(req.path, ephemeral_token=req.ephemeral_token)
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.get("/api/vaults/{vault_id}/ai/suggest-links")
+    def ai_suggest_links(vault_id: str, path: str = Query(...)) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            return rt.ai.suggest_wikilinks(path)
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.post("/api/vaults/{vault_id}/ai/apply-links")
+    def ai_apply_links(vault_id: str, req: AiApplyLinksRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            return rt.ai.apply_wikilinks(
+                req.path,
+                target_paths=req.target_paths,
+                expected_etag=req.expected_etag,
+            )
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.post("/api/vaults/{vault_id}/ai/ask")
+    def ai_ask_vault(vault_id: str, req: AiAskRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        return rt.ai.ask_vault(req.question, limit=req.limit, ephemeral_token=req.ephemeral_token)
+
+    @app.post("/api/vaults/{vault_id}/publish")
+    def publish_static_site(vault_id: str, req: PublishSiteRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            return rt.publisher.export_site(
+                output_dir=req.output_dir,
+                site_title=req.site_title,
+                filter_tag=req.filter_tag,
+                filter_folder=req.filter_folder,
+                default_theme=req.default_theme,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
 
     @app.websocket("/ws/vaults/{vault_id}")
     async def vault_websocket(websocket: WebSocket, vault_id: str) -> None:

@@ -230,6 +230,29 @@ export interface SyncRunResponse {
   synced_at?: string;
 }
 
+export interface AiAssistantConfig {
+  provider: "ollama" | "openai-compat" | "aim-vault-proxy";
+  base_url: string;
+  model: string;
+  keyring_key: string;
+}
+
+export interface WikilinkSuggestion {
+  target_path: string;
+  target_stem: string;
+  target_title: string;
+  matched_term: string;
+  occurrences: number;
+}
+
+export interface PublishSiteResponse {
+  output_dir: string;
+  site_title: string;
+  exported_notes: number;
+  index_html: string;
+  generated_at: string;
+}
+
 export class ConflictHttpError extends Error {
   currentEtag: string | null;
   currentContent: string | null;
@@ -455,6 +478,75 @@ export const aimApi = {
       note: { path: string; content: string; etag: string };
       conflict_path: string | null;
     }>(`/api/vaults/${vaultId}/sync/merge-draft`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getAiConfig: (vaultId: string) =>
+    requestJson<{ config: AiAssistantConfig; auth_mode: string }>(`/api/vaults/${vaultId}/ai/config`),
+
+  saveAiConfig: (vaultId: string, cfg: AiAssistantConfig) =>
+    requestJson<{ config: AiAssistantConfig; auth_mode: string }>(`/api/vaults/${vaultId}/ai/config`, {
+      method: "PUT",
+      body: JSON.stringify(cfg),
+    }),
+
+  aiSummarize: (vaultId: string, path: string, ephemeralToken?: string) =>
+    requestJson<{ path: string; mode: string; summary: string }>(
+      `/api/vaults/${vaultId}/ai/summarize`,
+      {
+        method: "POST",
+        body: JSON.stringify({ path, ephemeral_token: ephemeralToken || undefined }),
+      }
+    ),
+
+  aiExtractTasks: (vaultId: string, path: string, ephemeralToken?: string) =>
+    requestJson<{ path: string; mode: string; tasks: string[] }>(
+      `/api/vaults/${vaultId}/ai/extract-tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({ path, ephemeral_token: ephemeralToken || undefined }),
+      }
+    ),
+
+  aiSuggestLinks: (vaultId: string, path: string) =>
+    requestJson<{ path: string; suggestions: WikilinkSuggestion[] }>(
+      `/api/vaults/${vaultId}/ai/suggest-links?path=${encodeURIComponent(path)}`
+    ),
+
+  aiApplyLinks: (
+    vaultId: string,
+    payload: { path: string; target_paths: string[]; expected_etag?: string }
+  ) =>
+    requestJson<{ path: string; content: string; etag: string; linked_count: number }>(
+      `/api/vaults/${vaultId}/ai/apply-links`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  aiAskVault: (vaultId: string, question: string, ephemeralToken?: string) =>
+    requestJson<{
+      mode: string;
+      answer: string;
+      citations: Array<{ path: string; title: string; snippet: string }>;
+    }>(`/api/vaults/${vaultId}/ai/ask`, {
+      method: "POST",
+      body: JSON.stringify({ question, ephemeral_token: ephemeralToken || undefined }),
+    }),
+
+  publishSite: (
+    vaultId: string,
+    payload: {
+      output_dir: string;
+      site_title: string;
+      filter_tag?: string | null;
+      filter_folder?: string | null;
+      default_theme?: string;
+    }
+  ) =>
+    requestJson<PublishSiteResponse>(`/api/vaults/${vaultId}/publish`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),

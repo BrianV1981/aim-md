@@ -8,6 +8,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Globe,
   Palette,
   PanelLeft,
   PanelRight,
@@ -36,6 +37,7 @@ import {
   SovereignHeroCard,
   ThemeSwatchGrid,
 } from "./components/MatrixControls";
+import { PublishModal } from "./components/PublishModal";
 import { QuickSwitcherModal } from "./components/QuickSwitcherModal";
 import { RightInspector } from "./components/RightInspector";
 import { SyncModal } from "./components/SyncModal";
@@ -122,6 +124,7 @@ export const App: React.FC = () => {
   >("saved");
   const [offlineDrafts, setOfflineDrafts] = useState<OfflineDraftEntry[]>([]);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [publishModalOpen, setPublishModalOpen] = useState(false);
   const [conflictData, setConflictData] = useState<{
     serverEtag: string | null;
     serverContent: string | null;
@@ -585,6 +588,13 @@ export const App: React.FC = () => {
 
         <div className="aim-topbar-actions">
           <MatrixButton
+            label="PUBLISH"
+            variant="outline"
+            icon={<Globe size={13} />}
+            disabled={!activeVaultId}
+            onClick={() => setPublishModalOpen(true)}
+          />
+          <MatrixButton
             label={
               offlineDrafts.length > 0 ? `SYNC · QUEUED (${offlineDrafts.length})` : "SYNC"
             }
@@ -876,10 +886,12 @@ export const App: React.FC = () => {
           )}
         </main>
 
-        {/* Right Pane: Backlinks, Outline & Interactive Force Graph */}
+        {/* Right Pane: Backlinks, Outline, Force Graph & AI Assistant */}
         {!rightCollapsed && (
           <RightInspector
+            vaultId={activeVaultId}
             activeNotePath={activeNote?.path ?? null}
+            activeNoteEtag={activeNote?.etag ?? null}
             headings={activeNote?.headings ?? []}
             noteTasks={activeNote?.tasks ?? []}
             vaultTasks={vaultTasks}
@@ -892,6 +904,23 @@ export const App: React.FC = () => {
             onOpenWikilink={handleOpenWikilink}
             onJumpToLine={(line) => setJumpToLine({ line, nonce: Date.now() })}
             onToggleTask={handleToggleTask}
+            onAppendTasksToNote={async (newTasks) => {
+              if (!activeVaultId || !activeNote || activeVault?.read_only) return;
+              const block = newTasks.map((t) => `- [ ] ${t}`).join("\n");
+              const sep = activeNote.content.endsWith("\n") ? "" : "\n";
+              await aimApi.writeNote(activeVaultId, {
+                path: activeNote.path,
+                content: `${activeNote.content}${sep}\n${block}\n`,
+                expected_etag: latestEtagRef.current,
+              });
+              await openNote(activeNote.path);
+              await refreshVaultSidebars(activeVaultId, activeNote.path);
+            }}
+            onNoteMutated={async () => {
+              if (!activeVaultId || !activeNote) return;
+              await openNote(activeNote.path);
+              await refreshVaultSidebars(activeVaultId, activeNote.path);
+            }}
           />
         )}
       </div>
@@ -929,6 +958,14 @@ export const App: React.FC = () => {
           await refreshVaultSidebars(activeVaultId, activeNote?.path);
           if (activeNote) await openNote(activeNote.path);
         }}
+      />
+
+      {/* Free Static Site Publisher Modal */}
+      <PublishModal
+        open={publishModalOpen}
+        vaultId={activeVaultId}
+        defaultTheme={themeKey}
+        onClose={() => setPublishModalOpen(false)}
       />
 
       {/* Sovereign Hero, 6-Theme Switcher & Buy Me a Coffee Modal */}

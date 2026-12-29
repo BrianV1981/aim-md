@@ -1,11 +1,14 @@
 import React, { useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, CheckSquare, GitFork, ListTree } from "lucide-react";
 import { BacklinksResponse, GraphResponse, HeadingItem, TaskItem } from "../api/client";
+import { AiAssistantTab } from "./AiAssistantTab";
 import { GraphView } from "./GraphView";
 import { MatrixChip } from "./MatrixControls";
 
 export const RightInspector: React.FC<{
+  vaultId?: string | null;
   activeNotePath: string | null;
+  activeNoteEtag?: string | null;
   headings: HeadingItem[];
   noteTasks: TaskItem[];
   vaultTasks: TaskItem[];
@@ -18,8 +21,12 @@ export const RightInspector: React.FC<{
   onOpenWikilink: (target: string) => void;
   onJumpToLine: (line: number) => void;
   onToggleTask: (path: string, lineNumber: number) => void;
+  onAppendTasksToNote?: (tasks: string[]) => Promise<void>;
+  onNoteMutated?: () => Promise<void>;
 }> = ({
+  vaultId = null,
   activeNotePath,
+  activeNoteEtag = null,
   headings,
   noteTasks,
   vaultTasks,
@@ -32,14 +39,16 @@ export const RightInspector: React.FC<{
   onOpenWikilink,
   onJumpToLine,
   onToggleTask,
+  onAppendTasksToNote,
+  onNoteMutated,
 }) => {
-  const [tab, setTab] = useState<"backlinks" | "outline" | "graph">("backlinks");
+  const [tab, setTab] = useState<"backlinks" | "outline" | "graph" | "ai">("backlinks");
 
   const incomingCount = backlinks?.backlinks.length ?? 0;
 
   return (
     <aside className="aim-right-pane" aria-label="Knowledge Inspector">
-      <div className="aim-inspector-tabs">
+      <div className="aim-inspector-tabs" style={{ flexWrap: "wrap" }}>
         <MatrixChip
           label={`LINKS (${incomingCount})`}
           selected={tab === "backlinks"}
@@ -51,6 +60,7 @@ export const RightInspector: React.FC<{
           onClick={() => setTab("outline")}
         />
         <MatrixChip label="GRAPH" selected={tab === "graph"} onClick={() => setTab("graph")} />
+        <MatrixChip label="AI" selected={tab === "ai"} onClick={() => setTab("ai")} />
       </div>
 
       <div className="aim-inspector-body">
@@ -227,6 +237,22 @@ export const RightInspector: React.FC<{
             localMode={graphLocalMode}
             onToggleMode={onToggleGraphMode}
             onSelectNode={onOpenNote}
+          />
+        )}
+
+        {tab === "ai" && (
+          <AiAssistantTab
+            vaultId={vaultId}
+            activeNotePath={activeNotePath}
+            activeNoteEtag={activeNoteEtag}
+            readOnly={readOnly}
+            onOpenNote={onOpenNote}
+            onAppendTasksToNote={async (tasks) => {
+              if (onAppendTasksToNote) await onAppendTasksToNote(tasks);
+            }}
+            onNoteMutated={async () => {
+              if (onNoteMutated) await onNoteMutated();
+            }}
           />
         )}
       </div>

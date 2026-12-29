@@ -779,13 +779,10 @@ class MarkdownIndex:
                         "score": boost,
                     }
 
-            # 2. SQLite FTS5 BM25 query
-            tokens = [re.sub(r"[^\w]", "", tok) for tok in q.split()]
-            tokens = [tok for tok in tokens if tok]
+            # 2. SQLite FTS5 BM25 query (split on punctuation/hyphens matching unicode61 tokenizer)
+            tokens = re.findall(r"\w+", q)
             if tokens:
-                fts_expr = " AND ".join(f'"{tok}"*' for tok in tokens)
-                fts_rows = conn.execute(
-                    """
+                fts_sql = """
                     SELECT f.path,
                            f.title,
                            snippet(notes_fts, 2, '<mark>', '</mark>', ' … ', 24) AS snippet,
@@ -794,9 +791,21 @@ class MarkdownIndex:
                     WHERE notes_fts MATCH ?
                     ORDER BY bm25(notes_fts, 0.0, 5.0, 1.0, 2.5)
                     LIMIT ?;
-                    """,
-                    (fts_expr, limit),
-                ).fetchall()
+                """
+                fts_expr = " AND ".join(f'"{tok}"*' for tok in tokens)
+                fts_rows = conn.execute(fts_sql, (fts_expr, limit)).fetchall()
+
+                # Natural-language question fallback: OR over non-stopword tokens when strict AND returns 0
+                if not fts_rows and len(tokens) > 1:
+                    stopwords = {
+                        "how", "does", "do", "did", "what", "where", "when", "why", "who",
+                        "is", "are", "was", "were", "the", "a", "an", "in", "on", "for",
+                        "to", "of", "and", "or", "with", "work", "works", "can", "about",
+                    }
+                    content_tokens = [t for t in tokens if t.lower() not in stopwords and len(t) >= 2]
+                    if content_tokens:
+                        or_expr = " OR ".join(f'"{tok}"*' for tok in content_tokens)
+                        fts_rows = conn.execute(fts_sql, (or_expr, limit)).fetchall()
 
                 for r in fts_rows:
                     existing = results_by_path.get(r["path"])
