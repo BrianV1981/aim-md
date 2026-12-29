@@ -1,6 +1,6 @@
 # A.I.M. MD (`aim-md`) — Architecture & Bulletproof Master Plan (`v0.1.0 → v0.4.0`)
 
-> **Created:** 2026-12-28 | **Status:** Phase 1 (`v0.1.0`) Shipped on `main` (`https://github.com/BrianV1981/aim-md`) | Phase 2 (`v0.2.0`) Next
+> **Created:** 2026-12-28 | **Status:** Phase 1 (`v0.1.0`) & Phase 2 (`v0.2.0`) Shipped on `main` (`https://github.com/BrianV1981/aim-md`) | Phase 3 (`v0.3.0`) Next
 
 ---
 
@@ -66,14 +66,11 @@ aim-md/
   2. 3-pane responsive cockpit: Vault Switcher + Interactive Calendar Widget + Tag Pills + Collapsible File Tree | CodeMirror 6 Live-Preview / Split / Read Editor (live headings, clickable `[[wikilinks]]`, callouts, interactive checkboxes, YAML frontmatter bar, ETag conflict banner) | Backlinks / Outline & Tasks / HTML5 Canvas Force-Directed Graph Inspector.
   3. `Ctrl+K` / `Cmd+K` Quick Switcher & Hybrid Omnisearch modal + offline-capable PWA manifest & Service Worker.
 
-### Phase 2 (`v0.2.0`) — Native Dataview Queries, Global Tasks, Kanban & A.I.M. Ecosystem Media
-- **Native Frontmatter Query Blocks (` ```aim-query ` & Dataview-compatible views):** Render live Markdown tables, bullet lists, and stat cards filtered/sorted by folder, `#tag`, and YAML fields — zero JS plugin required.
-- **Global Task Rollup & Markdown Kanban Boards:** Aggregate all `- [ ]` tasks across a vault (filter by due date, `#tag`, folder, priority) and toggle checkboxes directly back to source `.md` files atomically; render Kanban boards from standard `## Column` / `- [ ] Card` Markdown files.
-- **Native A.I.M. Ecosystem Media Bridge:**
-  - Detect and render inline audio players for `aim-recorder` `.m4a` / `.ogg` / `.flac` recordings embedded or linked in `aim-calendar` Daily Notes.
-  - Read Schema v2.1 `.props/<stem>.json` sidecars to display **clickable timestamp bookmarks**, **inline bookmark photos** (`.props/media/<stem>_<offset_ms>.jpg`), and **geotag location pills**.
-  - Render `aim-mobile-backup` MMS photo strips directly inside Daily Notes.
-- **Tauri v2 Native Desktop Wrapper (`desktop/`):** Package the frontend into a crisp native Windows/Linux executable.
+### Phase 2 (`v0.2.0`) — Native Dataview Queries, Global Tasks, Kanban, A.I.M. Media & Tauri v2 Desktop (✅ SHIPPED)
+- **Native Frontmatter Query Engine (`query_engine.py` + `QueryBlockCard.tsx` + `aim-md query`):** Zero-`eval()` declarative `aim-query` YAML (`table`, `cards`, `list`, `tasks`) and Obsidian `dataview` DQL (`TABLE`, `LIST`, `TASK` with `FROM`, `WHERE`, `SORT`, `LIMIT`) executed natively against SQLite metadata.
+- **Global Task Rollup & Markdown Kanban (`kanban_engine.py` + `KanbanBoard.tsx` + `TasksModal.tsx` + `aim-md tasks`):** Vault-wide task rollup with `#tag`, folder, status, and keyword filters + atomic ETag-guarded `## Column` / `- [ ] Card` Kanban board mutations preserving YAML frontmatter and `%% kanban:settings %%` blocks.
+- **Native A.I.M. Ecosystem Media Bridge (`media_bridge.py` + `MediaEmbedCard.tsx`):** Exact `SidecarMetadataModels.kt` Schema v2.1 `.props/<stem>.json` + legacy TalkerACR parser with SHA-256 integrity & provenance chain verification, GPS geotag pills, clickable timestamp bookmarks with `.props/media/<stem>_<offset_ms>.*` evidence thumbnails, HTTP `206 Partial Content` byte-range streaming for instant `<audio>` seek, and `aim-mobile-backup` MMS photo strips.
+- **Tauri v2 Native Desktop Wrapper (`desktop/src-tauri/`):** Rust/WebView2 native executable (`2/2` Cargo unit tests passing, `.cargo/config.toml` `incompatible-rust-versions = "fallback"` MSRV lock) auto-attaching to or spawning the local Python FastAPI daemon with `CREATE_NO_WINDOW` and graceful exit teardown.
 
 ### Phase 3 (`v0.3.0`) — Zero-Paywall Multi-Device Sync Engine (`$0` Forever)
 - **Pluggable Free Sync Transports:**

@@ -1,8 +1,8 @@
 # A.I.M. MD (`aim-md`) — Engineering Handoff
 
-> **Updated:** 2026-12-28T21:14:00-05:00
+> **Updated:** 2026-12-28T23:38:00-05:00
 > **Updated by:** Antigravity (`fbdd15ff-0bf3-49fc-9490-699e37f43ce9`)
-> **Priority Mission:** Execute **Phase 2 (`v0.2.0`)** — Native YAML Frontmatter Query Blocks (`aim-query` Dataview replacement), Global Task Rollup & Markdown Kanban Boards, A.I.M. Ecosystem Media Bridge (`aim-recorder` Schema v2.1 audio bookmarks/photos + MMS strips), and Tauri v2 Native Desktop Wrapper (`desktop/`)
+> **Priority Mission:** Execute **Phase 3 (`v0.3.0`)** — Zero-Paywall Multi-Device Sync Engine (`LAN/Tailscale Direct Peer Sync`, `WebDAV`, `S3/R2 SigV4`, and `Git` backends + mobile PWA offline IndexedDB draft queue + deterministic `diff3` 3-way line merge + optional `AIMENC1` AES-256-GCM encryption)
 > **Operator:** Brian (`@BrianV1981`)
 
 ---
@@ -13,6 +13,7 @@
 | `0b42fcf7` | Performed live empirical market scan of `obsidianmd/obsidian-releases` (`12,353` plugins analyzed across `40M+` combined top-category downloads) and locked product differentiation (100% `.md` vault fidelity + top demand clusters baked natively into core; zero unsandboxed JS plugins; kept separate from `aim-mobile-backup`) | ✅ RESOLVED |
 | `088e159f` | Scaffolded `C:\Users\kingb\aim-md` with clean non-contributor J.O.S.H.U.A. OS (`v1.8.0` shared MCP engine), Apache-2.0 `LICENSE` + `NOTICE`, `.gitignore`, `README.md`, personalized `AGENTS.md` (5 hard invariants), seeded `memory-wiki/` (`index.md`, `log.md`, `pages/architecture_and_master_plan.md`, `pages/obsidian_plugin_demand_matrix.md`), verified `.\aim.ps1 doctor`, indexed LanceDB (`.\aim.ps1 index`), registered `aim-md` in A-Mail (`agy-desktop-sidecar`), and created clean initial `main` commit | ✅ RESOLVED |
 | `fbdd15ff` | Published public Apache-2.0 repo `BrianV1981/aim-md`, shipped **Phase 1 (`v0.1.0`, Issue `#1`)** via GitOps worktree: FastAPI multi-vault engine (`19/19` `pytest` tests: `vault_registry.py`, `vault_fs.py` with `realpath`/NTFS junction guard & SHA-256 ETag `409` concurrency, `markdown_index.py` UTF-8 BOM-safe YAML/wikilinks/tags/tasks + SQLite FTS5, `calendar_engine.py`, `semantic_search.py` LanceDB RRF hybrid search, `aim-md` CLI) + React/Vite/CodeMirror 6 6-Theme Emerald Matrix PWA (`4/4` `vitest` tests + live browser visual verification) | ✅ RESOLVED |
+| `fbdd15ff` | Shipped **Phase 2 (`v0.2.0`, Issue `#2`, `20b00ec`)** via GitOps worktree: `query_engine.py` (`aim-query` YAML + `dataview` DQL), `kanban_engine.py` (`## Column` / `- [ ] Card` atomic Kanban), `media_bridge.py` (`aim-recorder` Schema v2.1 `.props` bookmarks/photos/provenance/geotags + HTTP `206` byte-range audio streaming + MMS strips), `aim-md query` & `aim-md tasks` CLI (`24/24` `pytest` tests), frontend `QueryBlockCard`/`MediaEmbedCard`/`KanbanBoard`/`TasksModal` (`6/6` `vitest` tests + live browser QA), and `desktop/src-tauri/` Tauri v2 native desktop shell (`2/2` Cargo unit tests) | ✅ RESOLVED |
 
 ---
 
@@ -52,7 +53,7 @@ Inside `.\aim.ps1 fix phase-1` (or GitHub Issue `#1` if remote is created):
    - Build 3-pane responsive layout: File Tree + Vault Switcher + **Calendar Sidebar** | **CodeMirror 6 Editor** | **Backlinks / Outline / Graph Inspector** + `Ctrl+K` Quick Switcher / Hybrid Search + PWA manifest.
 3. Verify full `pytest` + frontend build + live browser walkthrough against a real `.md` vault (e.g. `aim-md/memory-wiki/` or `aim-calendar` Daily Notes in read-only test mode).
 
-#### 2️⃣ Phase 2 (`v0.2.0`) — Native Dataview Queries, Tasks, Kanban, A.I.M. Media & Tauri Desktop
+#### 2️⃣ Phase 2 (`v0.2.0`) — Native Dataview Queries, Tasks, Kanban, A.I.M. Media & Tauri Desktop — ✅ SHIPPED (`20b00ec`, Issue `#2`)
 1. Native YAML frontmatter query blocks (`aim-query` tables/cards — replacing Dataview).
 2. Global `- [ ]` task rollup panel (with atomic write-back toggle) + Markdown Kanban boards.
 3. Native **A.I.M. Ecosystem Media Bridge**: inline audio player for `aim-recorder` `.m4a`/`.ogg`/`.flac` files parsing Schema v2.1 `.props/<stem>.json` clickable bookmarks, `.props/media/<stem>_<offset_ms>.jpg` photos, and geotags, plus `aim-mobile-backup` MMS photo strips.
@@ -111,5 +112,5 @@ Inside `.\aim.ps1 fix phase-1` (or GitHub Issue `#1` if remote is created):
 
 ## 7. IMMEDIATE NEXT STEPS
 1. Run `.\aim.ps1 doctor`, `git status -sb`, and `aim-mail --mailbox-dir "C:\Users\kingb\.aim\mailbox" inbox aim-md --state active`.
-2. Open GitHub Issue `#2` for **Phase 2 (`v0.2.0`)** and spawn worktree `.\aim.ps1 fix 2`.
-3. Build native `aim-query` YAML frontmatter tables/cards, Global Task Rollup & Markdown Kanban view, `aim-recorder` v2.1 inline audio bookmark/photo player (`media_bridge.py`), and `desktop/` Tauri v2 wrapper.
+2. Open GitHub Issue `#3` for **Phase 3 (`v0.3.0`)** and spawn worktree `.\aim.ps1 fix 3`.
+3. Audit `C:\Users\kingb\aim-mobile-backup\app\src\main\java\com\example\smsbackuprestore\data\crypto\BundleEncryptor.kt` + `AwsSigV4Signer.kt` for exact `AIMENC1` AES-256-GCM and S3 SigV4 wire parity, then build `sync_engine.py` (LAN/Tailscale, WebDAV, S3/R2, Git + `diff3` 3-way merge) and PWA offline IndexedDB draft queue.
