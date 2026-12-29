@@ -382,3 +382,108 @@ describe("Phase 2 (v0.2.0): Dataview Queries, Kanban Board & A.I.M. Recorder Med
     });
   });
 });
+
+describe("Phase 3 (v0.3.0): IndexedDB Offline Draft Queue & 4-Transport Sync Cockpit", () => {
+  it("enqueues, lists, and clears offline drafts preserving ancestor base_etag & base_content", async () => {
+    const {
+      clearAllOfflineDraftsForTest,
+      enqueueOfflineDraft,
+      listOfflineDrafts,
+      removeOfflineDraft,
+    } = await import("../sync/offlineQueue");
+
+    await clearAllOfflineDraftsForTest();
+    await enqueueOfflineDraft({
+      vaultId: "demo",
+      path: "Daily Notes/2026-12-29.md",
+      draftContent: "# Offline Edit\n- [x] Queued while disconnected\n",
+      baseEtag: "e".repeat(64),
+      baseContent: "# Original\n",
+    });
+
+    const drafts = await listOfflineDrafts("demo");
+    expect(drafts.length).toBe(1);
+    expect(drafts[0].baseEtag).toBe("e".repeat(64));
+    expect(drafts[0].draftContent).toContain("Queued while disconnected");
+
+    await removeOfflineDraft("demo", "Daily Notes/2026-12-29.md");
+    expect((await listOfflineDrafts("demo")).length).toBe(0);
+  });
+
+  it("renders SyncModal with LAN/Tailscale, WebDAV, S3/R2, Git transports and AIMENC1 toggle", async () => {
+    const { SyncModal } = await import("../components/SyncModal");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/sync/status")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            device_id: "laptop",
+            last_sync_iso: "2026-12-29T00:40:00Z",
+            last_result: null,
+            tracked_files: 4,
+            target_config: {
+              transport: "s3",
+              endpoint: "https://acct.r2.cloudflarestorage.com",
+              peer_vault_id: "",
+              bucket: "aim-vault",
+              prefix: "aim-md",
+              region: "auto",
+              git_remote: "origin",
+              git_branch: "main",
+              encrypt_aimenc1: true,
+              device_id: "laptop",
+            },
+          }),
+        } as Response;
+      }
+      if (url.includes("/sync/config")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ config: {} }),
+        } as Response;
+      }
+      if (url.includes("/sync/run")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            transport: "s3",
+            pushed: 2,
+            pulled: 1,
+            merged: 1,
+            conflicts: 0,
+            encrypted: true,
+          }),
+        } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({}) } as Response;
+    });
+
+    render(
+      <MatrixScrambleProvider>
+        <SyncModal
+          open={true}
+          vaultId="demo"
+          offlineDrafts={[]}
+          onClose={() => {}}
+          onFlushOfflineQueue={async () => {}}
+          onSyncCompleted={() => {}}
+        />
+      </MatrixScrambleProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("sync-modal")).toBeInTheDocument();
+      expect(screen.getByText(/AIMENC1 Client-Side AES-256-GCM Encryption/i)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("SYNC NOW"));
+    await waitFor(() => {
+      expect(screen.getByTestId("sync-receipt")).toBeInTheDocument();
+      expect(screen.getByText(/3-way merged: 1/i)).toBeInTheDocument();
+    });
+  });
+});

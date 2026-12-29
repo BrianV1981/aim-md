@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   CalendarDays,
   CheckSquare,
+  Cloud,
   FilePlus2,
   FileText,
   Folder,
@@ -37,7 +38,14 @@ import {
 } from "./components/MatrixControls";
 import { QuickSwitcherModal } from "./components/QuickSwitcherModal";
 import { RightInspector } from "./components/RightInspector";
+import { SyncModal } from "./components/SyncModal";
 import { TasksModal } from "./components/TasksModal";
+import {
+  enqueueOfflineDraft,
+  listOfflineDrafts,
+  OfflineDraftEntry,
+  removeOfflineDraft,
+} from "./sync/offlineQueue";
 import { useMatrixPulse } from "./theme/scramble";
 import { AIM_THEMES, AimThemeKey, applyAimTheme, loadStoredTheme } from "./theme/themes";
 
@@ -109,7 +117,11 @@ export const App: React.FC = () => {
 
   const [activeNote, setActiveNote] = useState<NotePayload | null>(null);
   const [draftContent, setDraftContent] = useState("");
-  const [saveState, setSaveState] = useState<"saved" | "dirty" | "saving" | "conflict" | "readonly">("saved");
+  const [saveState, setSaveState] = useState<
+    "saved" | "dirty" | "saving" | "conflict" | "readonly" | "offline"
+  >("saved");
+  const [offlineDrafts, setOfflineDrafts] = useState<OfflineDraftEntry[]>([]);
+  const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [conflictData, setConflictData] = useState<{
     serverEtag: string | null;
     serverContent: string | null;
@@ -302,6 +314,8 @@ export const App: React.FC = () => {
         setActiveNote(updated);
         setSaveState("saved");
         setConflictData(null);
+        await removeOfflineDraft(activeVaultId, updated.path);
+        setOfflineDrafts(await listOfflineDrafts(activeVaultId));
         const [bl, gr, tasksRes] = await Promise.all([
           aimApi.getBacklinks(activeVaultId, updated.path),
           aimApi.getGraph(activeVaultId, graphLocalMode ? updated.path : undefined, 2),
@@ -317,6 +331,17 @@ export const App: React.FC = () => {
             serverEtag: err.currentEtag,
             serverContent: err.currentContent,
           });
+        } else {
+          // Network unreachable / mobile PWA offline: persist draft in IndexedDB with ancestor base!
+          await enqueueOfflineDraft({
+            vaultId: activeVaultId,
+            path: activeNote.path,
+            draftContent: contentToSave,
+            baseEtag: latestEtagRef.current,
+            baseContent: activeNote.content,
+          });
+          setOfflineDrafts(await listOfflineDrafts(activeVaultId));
+          setSaveState("offline");
         }
       }
     },
@@ -326,13 +351,47 @@ export const App: React.FC = () => {
   // Debounced auto-save on typing
   useEffect(() => {
     if (!activeNote || activeVault?.read_only) return;
-    if (draftContent === activeNote.content || saveState === "conflict") return;
+    if (draftContent === activeNote.content || saveState === "conflict" || saveState === "offline") return;
     setSaveState("dirty");
     const timer = window.setTimeout(() => {
       flushSave(draftContent);
     }, 550);
     return () => window.clearTimeout(timer);
   }, [draftContent, activeNote, activeVault?.read_only, saveState, flushSave]);
+
+  const flushOfflineQueue = useCallback(async () => {
+    if (!activeVaultId) return;
+    const queued = await listOfflineDrafts(activeVaultId);
+    if (queued.length === 0) return;
+    for (const item of queued) {
+      const res = await aimApi.mergeOfflineDraft(activeVaultId, {
+        path: item.path,
+        draft_content: item.draftContent,
+        base_etag: item.baseEtag,
+        base_content: item.baseContent,
+        device_id: "pwa-offline",
+      });
+      await removeOfflineDraft(activeVaultId, item.path);
+      if (activeNote && activeNote.path === item.path) {
+        await openNote(res.note.path);
+      }
+    }
+    setOfflineDrafts(await listOfflineDrafts(activeVaultId));
+    await refreshVaultSidebars(activeVaultId, activeNote?.path);
+  }, [activeVaultId, activeNote, openNote, refreshVaultSidebars]);
+
+  useEffect(() => {
+    if (!activeVaultId) return;
+    listOfflineDrafts(activeVaultId).then(setOfflineDrafts).catch(() => {});
+  }, [activeVaultId]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      flushOfflineQueue().catch(() => {});
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [flushOfflineQueue]);
 
   // Global Ctrl+K / Cmd+K Quick Switcher hotkey
   useEffect(() => {
@@ -526,6 +585,15 @@ export const App: React.FC = () => {
 
         <div className="aim-topbar-actions">
           <MatrixButton
+            label={
+              offlineDrafts.length > 0 ? `SYNC · QUEUED (${offlineDrafts.length})` : "SYNC"
+            }
+            variant={offlineDrafts.length > 0 ? "primary" : "outline"}
+            icon={<Cloud size={13} />}
+            disabled={!activeVaultId}
+            onClick={() => setSyncModalOpen(true)}
+          />
+          <MatrixButton
             label={`TASKS (${vaultTasks.filter((t) => !t.checked).length})`}
             variant="outline"
             icon={<CheckSquare size={13} />}
@@ -680,6 +748,7 @@ export const App: React.FC = () => {
                     {saveState === "saved" && `SAVED · ${activeNote.etag.slice(0, 8)}`}
                     {saveState === "dirty" && "MODIFIED…"}
                     {saveState === "saving" && "SAVING…"}
+                    {saveState === "offline" && `OFFLINE QUEUED (${offlineDrafts.length})`}
                     {saveState === "conflict" && "409 ETAG CONFLICT"}
                   </span>
 
@@ -846,6 +915,20 @@ export const App: React.FC = () => {
         onClose={() => setTasksModalOpen(false)}
         onToggleTask={handleToggleTask}
         onOpenNote={(p) => openNote(p)}
+      />
+
+      {/* Zero-Paywall Multi-Device Sync Modal */}
+      <SyncModal
+        open={syncModalOpen}
+        vaultId={activeVaultId}
+        offlineDrafts={offlineDrafts}
+        onClose={() => setSyncModalOpen(false)}
+        onFlushOfflineQueue={flushOfflineQueue}
+        onSyncCompleted={async () => {
+          if (!activeVaultId) return;
+          await refreshVaultSidebars(activeVaultId, activeNote?.path);
+          if (activeNote) await openNote(activeNote.path);
+        }}
       />
 
       {/* Sovereign Hero, 6-Theme Switcher & Buy Me a Coffee Modal */}

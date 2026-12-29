@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import click
 import uvicorn
@@ -13,6 +14,14 @@ from app.main import create_app
 from app.markdown_index import MarkdownIndex
 from app.query_engine import QueryEngine
 from app.semantic_search import SemanticSearchEngine
+from app.sync_engine import (
+    GitSyncTransport,
+    LanPeerSyncTransport,
+    S3SyncTransport,
+    SyncEngine,
+    WebDavSyncTransport,
+)
+from app.crypto_aimenc1 import decrypt_file, encrypt_file
 from app.vault_fs import VaultFS
 from app.vault_registry import VaultConfig, VaultRegistry
 
@@ -285,6 +294,137 @@ def query_cmd(expression: str, vault_arg: str | None, syntax: str, as_json: bool
     click.echo("-" * max(24, len(" | ".join(cols))))
     for r in res.get("rows", []):
         click.echo(" | ".join(str(r.get(c, "")) for c in cols))
+
+
+@cli.group("sync")
+def sync_group() -> None:
+    """Zero-paywall multi-device sync (`peer`, `webdav`, `s3`, `git`) with optional AIMENC1 E2EE."""
+
+
+@sync_group.command("status")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--json", "as_json", is_flag=True, default=False)
+def sync_status_cmd(vault_arg: str | None, as_json: bool) -> None:
+    _, vc = _resolve_vault_context(vault_arg)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path)
+    engine = SyncEngine(fs, idx)
+    status = engine.get_sync_status()
+    if as_json:
+        click.echo(json.dumps(status, indent=2))
+    else:
+        click.echo(
+            f"[{vc.id}] device={status['device_id']} tracked={status['tracked_files']} "
+            f"last_sync={status['last_sync_iso'] or 'never'}"
+        )
+
+
+@sync_group.command("run")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--transport", type=click.Choice(["peer", "webdav", "s3", "git"]), required=True)
+@click.option("--endpoint", default="", help="Peer base URL, WebDAV URL, or S3/R2 endpoint.")
+@click.option("--peer-vault-id", default="", help="Target vault ID on LAN/Tailscale peer.")
+@click.option("--bucket", default="", help="S3/R2 bucket name.")
+@click.option("--prefix", default="aim-md", show_default=True, help="S3/R2 object prefix.")
+@click.option("--region", default="auto", show_default=True, help="S3/R2 region.")
+@click.option("--remote", "git_remote", default="origin", show_default=True)
+@click.option("--branch", "git_branch", default="main", show_default=True)
+@click.option("--encrypt/--no-encrypt", default=False, help="Enable AIMENC1 AES-256-GCM encryption.")
+@click.option("--json", "as_json", is_flag=True, default=False)
+def sync_run_cmd(
+    vault_arg: str | None,
+    transport: str,
+    endpoint: str,
+    peer_vault_id: str,
+    bucket: str,
+    prefix: str,
+    region: str,
+    git_remote: str,
+    git_branch: str,
+    encrypt: bool,
+    as_json: bool,
+) -> None:
+    _, vc = _resolve_vault_context(vault_arg)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path)
+    engine = SyncEngine(fs, idx)
+    passphrase = os.environ.get("AIM_MD_SYNC_PASSPHRASE") if encrypt else None
+    if encrypt and not passphrase:
+        raise click.ClickException("Set AIM_MD_SYNC_PASSPHRASE environment variable when --encrypt is used.")
+
+    try:
+        if transport == "git":
+            res = GitSyncTransport(fs.root, remote=git_remote, branch=git_branch).sync(engine.device_id)
+            idx.sync_vault()
+        elif transport == "peer":
+            if not endpoint or not peer_vault_id:
+                raise click.ClickException("--endpoint and --peer-vault-id are required for peer sync.")
+            tx = LanPeerSyncTransport(endpoint, peer_vault_id, auth_token=os.environ.get("AIM_MD_PEER_TOKEN"))
+            res = engine.sync_with_peer(tx)
+        elif transport == "webdav":
+            if not endpoint:
+                raise click.ClickException("--endpoint is required for WebDAV sync.")
+            tx_dav = WebDavSyncTransport(
+                endpoint,
+                username=os.environ.get("AIM_MD_WEBDAV_USER"),
+                password=os.environ.get("AIM_MD_WEBDAV_PASS"),
+                bearer_token=os.environ.get("AIM_MD_WEBDAV_TOKEN"),
+            )
+            res = {"transport": "webdav", **engine.sync_with_transport(tx_dav, passphrase=passphrase)}
+        else:
+            ak = os.environ.get("AIM_MD_S3_ACCESS_KEY", "")
+            sk = os.environ.get("AIM_MD_S3_SECRET_KEY", "")
+            if not endpoint or not bucket or not ak or not sk:
+                raise click.ClickException(
+                    "S3 sync requires --endpoint, --bucket, AIM_MD_S3_ACCESS_KEY, and AIM_MD_S3_SECRET_KEY."
+                )
+            tx_s3 = S3SyncTransport(endpoint, bucket, ak, sk, prefix=prefix, region=region)
+            res = {"transport": "s3", **engine.sync_with_transport(tx_s3, passphrase=passphrase)}
+    except click.ClickException:
+        raise
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        click.echo(json.dumps(res, indent=2))
+    else:
+        click.echo(json.dumps(res))
+
+
+@cli.command("encrypt")
+@click.argument("input_file")
+@click.argument("output_file")
+@click.option("--passphrase-env", default="AIM_MD_SYNC_PASSPHRASE", show_default=True)
+@click.option("--json", "as_json", is_flag=True, default=False)
+def encrypt_cmd(input_file: str, output_file: str, passphrase_env: str, as_json: bool) -> None:
+    """Encrypt a file into an AIMENC1 AES-256-GCM envelope (aim-mobile-backup wire compatible)."""
+    pw = os.environ.get(passphrase_env, "")
+    if not pw:
+        raise click.ClickException(f"Environment variable {passphrase_env} is empty or unset.")
+    try:
+        meta = encrypt_file(input_file, output_file, passphrase=pw)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    if as_json:
+        click.echo(json.dumps(meta, indent=2))
+    else:
+        click.echo(f"Encrypted -> {meta['path']} (sha256={meta['sha256'][:16]}…)")
+
+
+@cli.command("decrypt")
+@click.argument("encrypted_file")
+@click.argument("output_file")
+@click.option("--passphrase-env", default="AIM_MD_SYNC_PASSPHRASE", show_default=True)
+def decrypt_cmd(encrypted_file: str, output_file: str, passphrase_env: str) -> None:
+    """Decrypt an AIMENC1 AES-256-GCM envelope."""
+    pw = os.environ.get(passphrase_env, "")
+    if not pw:
+        raise click.ClickException(f"Environment variable {passphrase_env} is empty or unset.")
+    try:
+        out = decrypt_file(encrypted_file, output_file, passphrase=pw)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Decrypted -> {out}")
 
 
 def main() -> None:

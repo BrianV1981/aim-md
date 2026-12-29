@@ -195,6 +195,41 @@ export interface MediaInspectResponse {
   sidecar: AudioSidecarInfo | null;
 }
 
+export type SyncTransportKind = "peer" | "webdav" | "s3" | "git";
+
+export interface SyncTargetConfig {
+  transport: SyncTransportKind;
+  endpoint: string;
+  peer_vault_id: string;
+  bucket: string;
+  prefix: string;
+  region: string;
+  git_remote: string;
+  git_branch: string;
+  encrypt_aimenc1: boolean;
+  device_id: string;
+}
+
+export interface SyncStatusResponse {
+  device_id: string;
+  last_sync_iso: string | null;
+  last_result: Record<string, unknown> | null;
+  tracked_files: number;
+  target_config: SyncTargetConfig;
+}
+
+export interface SyncRunResponse {
+  transport?: string;
+  pushed?: number;
+  pulled?: number;
+  merged?: number;
+  conflicts?: number;
+  unchanged?: number;
+  encrypted?: boolean;
+  committed?: boolean;
+  synced_at?: string;
+}
+
 export class ConflictHttpError extends Error {
   currentEtag: string | null;
   currentContent: string | null;
@@ -379,4 +414,48 @@ export const aimApi = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return requestJson<{ tasks: TaskItem[] }>(`/api/vaults/${vaultId}/tasks${suffix}`);
   },
+
+  getSyncStatus: (vaultId: string) =>
+    requestJson<SyncStatusResponse>(`/api/vaults/${vaultId}/sync/status`),
+
+  saveSyncConfig: (vaultId: string, config: SyncTargetConfig) =>
+    requestJson<{ config: SyncTargetConfig }>(`/api/vaults/${vaultId}/sync/config`, {
+      method: "PUT",
+      body: JSON.stringify(config),
+    }),
+
+  runSync: (
+    vaultId: string,
+    payload: Partial<SyncTargetConfig> & {
+      passphrase?: string;
+      auth_token?: string;
+      username?: string;
+      password?: string;
+      access_key_id?: string;
+      secret_access_key?: string;
+    }
+  ) =>
+    requestJson<SyncRunResponse>(`/api/vaults/${vaultId}/sync/run`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  mergeOfflineDraft: (
+    vaultId: string,
+    payload: {
+      path: string;
+      draft_content: string;
+      base_etag?: string | null;
+      base_content?: string | null;
+      device_id?: string;
+    }
+  ) =>
+    requestJson<{
+      status: "created" | "fast_forward" | "unchanged" | "merged_clean" | "conflict_copy_saved";
+      note: { path: string; content: string; etag: string };
+      conflict_path: string | null;
+    }>(`/api/vaults/${vaultId}/sync/merge-draft`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

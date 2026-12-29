@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from contextlib import asynccontextmanager
 from datetime import date
@@ -22,6 +23,13 @@ from app.markdown_index import MarkdownIndex
 from app.media_bridge import MediaBridge
 from app.query_engine import QueryEngine
 from app.semantic_search import EmbedFn, SemanticSearchEngine
+from app.sync_engine import (
+    GitSyncTransport,
+    LanPeerSyncTransport,
+    S3SyncTransport,
+    SyncEngine,
+    WebDavSyncTransport,
+)
 from app.vault_fs import (
     ConcurrencyConflictError,
     NoteNotFoundError,
@@ -97,6 +105,52 @@ class KanbanAddColumnRequest(BaseModel):
     expected_etag: str | None = None
 
 
+class MergeDraftRequest(BaseModel):
+    path: str
+    draft_content: str
+    base_etag: str | None = None
+    base_content: str | None = None
+    device_id: str | None = None
+
+
+class PeerPushNoteRequest(BaseModel):
+    path: str
+    content: str
+    base_content: str | None = None
+    device_id: str = "peer"
+
+
+class SyncTargetConfigRequest(BaseModel):
+    transport: str = "peer"
+    endpoint: str = ""
+    peer_vault_id: str = ""
+    bucket: str = ""
+    prefix: str = "aim-md"
+    region: str = "auto"
+    git_remote: str = "origin"
+    git_branch: str = "main"
+    encrypt_aimenc1: bool = False
+    device_id: str = ""
+
+
+class SyncRunRequest(BaseModel):
+    transport: str | None = None
+    endpoint: str | None = None
+    peer_vault_id: str | None = None
+    bucket: str | None = None
+    prefix: str | None = None
+    region: str | None = None
+    git_remote: str | None = None
+    git_branch: str | None = None
+    encrypt_aimenc1: bool | None = None
+    passphrase: str | None = None
+    auth_token: str | None = None
+    username: str | None = None
+    password: str | None = None
+    access_key_id: str | None = None
+    secret_access_key: str | None = None
+
+
 class VaultRuntime:
     """Per-vault runtime bundle holding VaultFS, SQLite FTS5, Calendar, LanceDB, and Watchdog."""
 
@@ -115,6 +169,7 @@ class VaultRuntime:
         self.query = QueryEngine(self.index)
         self.kanban = KanbanEngine(self.fs, self.index)
         self.media = MediaBridge(self.fs)
+        self.sync = SyncEngine(self.fs, self.index)
         self.subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
         self._loop = loop
         self.watcher = VaultWatcher(config.path, on_change=self._on_fs_event)
@@ -669,6 +724,150 @@ def create_app(
             media_type=mime_type,
             headers={**base_headers, "Content-Length": str(total_size)},
         )
+
+    def _verify_peer_auth(authorization: str | None) -> None:
+        required_token = os.environ.get("AIM_MD_PEER_TOKEN", "").strip()
+        if not required_token:
+            return
+        expected = f"Bearer {required_token}"
+        if (authorization or "").strip() != expected:
+            raise HTTPException(status_code=401, detail="Invalid or missing peer Bearer token.")
+
+    @app.get("/api/vaults/{vault_id}/sync/status")
+    def sync_status(vault_id: str) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        return rt.sync.get_sync_status()
+
+    @app.put("/api/vaults/{vault_id}/sync/config")
+    def update_sync_config(vault_id: str, req: SyncTargetConfigRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        saved = rt.sync.save_target_config(req.model_dump())
+        return {"config": saved}
+
+    @app.post("/api/vaults/{vault_id}/sync/merge-draft")
+    def merge_offline_draft(vault_id: str, req: MergeDraftRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            return rt.sync.merge_offline_draft(
+                rel_path=req.path,
+                draft_content=req.draft_content,
+                base_etag=req.base_etag,
+                base_content=req.base_content,
+                device_id=req.device_id,
+            )
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.get("/api/vaults/{vault_id}/sync/peer/manifest")
+    def peer_manifest(
+        vault_id: str,
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        _verify_peer_auth(authorization)
+        rt = get_runtime(vault_id)
+        return {"vault_id": vault_id, "files": rt.sync.get_local_manifest()}
+
+    @app.get("/api/vaults/{vault_id}/sync/peer/note")
+    def peer_read_note(
+        vault_id: str,
+        path: str = Query(...),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        _verify_peer_auth(authorization)
+        rt = get_runtime(vault_id)
+        try:
+            doc = rt.fs.read_note(path)
+            return doc.to_dict()
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.put("/api/vaults/{vault_id}/sync/peer/note")
+    def peer_push_note(
+        vault_id: str,
+        req: PeerPushNoteRequest,
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        _verify_peer_auth(authorization)
+        rt = get_runtime(vault_id)
+        try:
+            return rt.sync.merge_offline_draft(
+                rel_path=req.path,
+                draft_content=req.content,
+                base_content=req.base_content,
+                device_id=req.device_id,
+            )
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.post("/api/vaults/{vault_id}/sync/run")
+    def run_vault_sync(vault_id: str, req: SyncRunRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        cfg = rt.sync.load_target_config()
+        transport_kind = (req.transport or cfg.get("transport") or "peer").strip().lower()
+        endpoint = (req.endpoint if req.endpoint is not None else cfg.get("endpoint") or "").strip()
+        encrypt_flag = req.encrypt_aimenc1 if req.encrypt_aimenc1 is not None else bool(cfg.get("encrypt_aimenc1"))
+        passphrase = req.passphrase or os.environ.get("AIM_MD_SYNC_PASSPHRASE") or None
+        if encrypt_flag and not passphrase:
+            raise HTTPException(status_code=400, detail="AIMENC1 encryption enabled; passphrase required.")
+        effective_passphrase = passphrase if encrypt_flag else None
+
+        try:
+            if transport_kind == "git":
+                git_tx = GitSyncTransport(
+                    rt.fs.root,
+                    remote=req.git_remote or cfg.get("git_remote") or "origin",
+                    branch=req.git_branch or cfg.get("git_branch") or "main",
+                )
+                res = git_tx.sync(device_id=rt.sync.device_id)
+                rt.index.sync_vault()
+                return res
+
+            if transport_kind == "peer":
+                peer_vid = (req.peer_vault_id or cfg.get("peer_vault_id") or "").strip()
+                if not endpoint or not peer_vid:
+                    raise ValueError("Peer sync requires both endpoint URL and peer_vault_id.")
+                token = req.auth_token or os.environ.get("AIM_MD_PEER_TOKEN") or None
+                peer_tx = LanPeerSyncTransport(peer_url=endpoint, peer_vault_id=peer_vid, auth_token=token)
+                return rt.sync.sync_with_peer(peer_tx)
+
+            if transport_kind == "webdav":
+                if not endpoint:
+                    raise ValueError("WebDAV sync requires endpoint URL.")
+                dav_tx = WebDavSyncTransport(
+                    base_url=endpoint,
+                    username=req.username or os.environ.get("AIM_MD_WEBDAV_USER"),
+                    password=req.password or os.environ.get("AIM_MD_WEBDAV_PASS"),
+                    bearer_token=req.auth_token or os.environ.get("AIM_MD_WEBDAV_TOKEN"),
+                )
+                return {
+                    "transport": "webdav",
+                    **rt.sync.sync_with_transport(dav_tx, passphrase=effective_passphrase),
+                }
+
+            if transport_kind == "s3":
+                bucket = (req.bucket or cfg.get("bucket") or "").strip()
+                ak = req.access_key_id or os.environ.get("AIM_MD_S3_ACCESS_KEY") or ""
+                sk = req.secret_access_key or os.environ.get("AIM_MD_S3_SECRET_KEY") or ""
+                if not endpoint or not bucket or not ak or not sk:
+                    raise ValueError("S3/R2 sync requires endpoint, bucket, access_key_id, and secret_access_key.")
+                s3_tx = S3SyncTransport(
+                    endpoint_url=endpoint,
+                    bucket=bucket,
+                    prefix=req.prefix if req.prefix is not None else (cfg.get("prefix") or "aim-md"),
+                    region=req.region or cfg.get("region") or "auto",
+                    access_key_id=ak,
+                    secret_access_key=sk,
+                )
+                return {
+                    "transport": "s3",
+                    **rt.sync.sync_with_transport(s3_tx, passphrase=effective_passphrase),
+                }
+
+            raise ValueError(f"Unsupported sync transport: {transport_kind}")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @app.websocket("/ws/vaults/{vault_id}")
     async def vault_websocket(websocket: WebSocket, vault_id: str) -> None:

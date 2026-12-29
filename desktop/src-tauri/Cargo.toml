@@ -1,6 +1,6 @@
 [package]
 name = "aim-md-desktop"
-version = "0.2.0"
+version = "0.3.0"
 description = "A.I.M. MD — Native Tauri v2 Desktop Knowledge OS"
 authors = ["Brian (@BrianV1981)"]
 license = "Apache-2.0"

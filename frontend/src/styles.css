@@ -1762,3 +1762,41 @@ body,
   accent-color: var(--aim-accent);
   margin-top: 3px;
 }
+
+/* ============================================================================
+   Phase 3 (v0.3.0): Zero-Paywall Multi-Device Sync & AIMENC1 Cockpit
+   ============================================================================ */
+
+.aim-sync-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--aim-card);
+  border: 1px solid var(--aim-border);
+  border-radius: 10px;
+}
+
+.aim-sync-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.aim-aimenc-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--aim-card-active);
+  border: 1px solid var(--aim-accent);
+}
+
+.aim-sync-receipt {
+  background: var(--aim-card);
+  border: 1px solid var(--aim-accent);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
