@@ -12,12 +12,34 @@ from urllib.parse import urlsplit
 import keyring
 import requests
 
-from aim_md.markdown_index import FRONTMATTER_RE, MarkdownIndex
+from aim_md.markdown_index import (
+    FRONTMATTER_RE,
+    MULTI_INLINE_CODE_RE,
+    MarkdownIndex,
+    is_commonmark_fence_close,
+    is_commonmark_fence_open,
+)
 from aim_md.semantic_search import SemanticSearchEngine
 from aim_md.sync_engine import validate_outbound_http_url
 from aim_md.vault_fs import VaultFS, atomic_write_bytes
 
+
 KEYRING_KEY_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
+HEADING_LINE_RE = re.compile(r"^[ \t]*#{1,6}[ \t]+")
+SECRET_REDACT_RE = re.compile(
+    r"(Bearer\s+\S+|aimv_lease_[A-Za-z0-9_.\-]+|sk-[A-Za-z0-9_\-]{8,})",
+    re.IGNORECASE,
+)
+
+PROTECTED_SPAN_PATTERNS: tuple[re.Pattern[str], ...] = (
+    MULTI_INLINE_CODE_RE,
+    re.compile(r"!?\[\[[^\]]+\]\]"),
+    re.compile(r"!?\[[^\]]*\]\([^)]+\)"),
+    re.compile(r"<[^>]+>"),
+    re.compile(r"https?://\S+", re.IGNORECASE),
+    re.compile(r"\[![A-Za-z0-9_\-]+\][+-]?"),
+    re.compile(r"(?:(?<=^)|(?<=[\s(\[{]))#[A-Za-z][A-Za-z0-9_/\-]*"),
+)
 
 
 LlmFn = Callable[[str, str], str]
@@ -27,6 +49,62 @@ ACTION_LINE_RE = re.compile(
     r"^\s*(?:[-*+]|\d+\.)?\s*(?:TODO|ACTION|NEXT|FOLLOW[- ]?UP)\s*[:\-]\s*(.+)$",
     re.IGNORECASE,
 )
+
+
+def _mask_protected_inline_spans(raw_line: str) -> str:
+    """Replaces inline code, wikilinks, Markdown links/URLs, HTML tags, `[!CALLOUT]` markers, and `#tags` with same-length spaces."""
+    masked = raw_line
+    for pattern in PROTECTED_SPAN_PATTERNS:
+        masked = pattern.sub(lambda m: " " * len(m.group(0)), masked)
+    return masked
+
+
+def _mask_body_prose_lines(body: str) -> list[tuple[str, str, str]]:
+    """Splits `body` into `(stripped_raw_line, eol, masked_prose_or_empty)` tuples respecting CommonMark fences & headings."""
+    entries: list[tuple[str, str, str]] = []
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+
+    for raw_with_eol in body.splitlines(keepends=True):
+        if raw_with_eol.endswith("\r\n"):
+            eol = "\r\n"
+            stripped = raw_with_eol[:-2]
+        elif raw_with_eol.endswith("\n"):
+            eol = "\n"
+            stripped = raw_with_eol[:-1]
+        else:
+            eol = ""
+            stripped = raw_with_eol
+
+        if not in_fence:
+            opened = is_commonmark_fence_open(stripped)
+            if opened is not None:
+                in_fence = True
+                fence_char, fence_len = opened
+                entries.append((stripped, eol, ""))
+                continue
+            if HEADING_LINE_RE.match(stripped):
+                entries.append((stripped, eol, ""))
+                continue
+            entries.append((stripped, eol, _mask_protected_inline_spans(stripped)))
+        else:
+            entries.append((stripped, eol, ""))
+            if is_commonmark_fence_close(stripped, fence_char, fence_len):
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+
+    return entries
+
+
+def _format_scrubbed_fallback_reason(exc: Exception) -> str:
+    if isinstance(exc, (requests.ConnectionError, requests.Timeout, ConnectionError, TimeoutError)):
+        return "offline"
+    if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        return f"http_{exc.response.status_code}"
+    scrubbed = SECRET_REDACT_RE.sub("[REDACTED]", str(exc)).strip()
+    return f"error: {scrubbed[:160]}" if scrubbed else "error"
 
 
 class SecretBroker:
@@ -41,17 +119,9 @@ class SecretBroker:
         keyring_key: str = "openai-api-key",
         ephemeral_token: str | None = None,
     ) -> dict[str, str | None]:
-        # 1. Active aim-vault ephemeral capability proxy lease (`aimv_lease_...`)
-        lease = os.environ.get("AIM_VAULT_LEASE", "").strip()
-        proxy_url = os.environ.get("AIM_VAULT_PROXY_URL", "").strip() or None
-        if lease and (provider == "aim-vault-proxy" or lease.startswith("aimv_lease_")):
-            return {
-                "mode": "aim-vault-lease",
-                "token": lease,
-                "proxy_url": proxy_url,
-            }
+        prov_low = (provider or "ollama").strip().lower()
 
-        # 2. In-memory request-scoped token (never persisted to disk)
+        # 1. Explicit per-request ephemeral token ALWAYS wins (never persisted to disk)
         if ephemeral_token and ephemeral_token.strip():
             return {
                 "mode": "ephemeral-header",
@@ -59,29 +129,48 @@ class SecretBroker:
                 "proxy_url": None,
             }
 
-        # 3. Local zero-auth Ollama
-        if provider.lower() == "ollama":
+        # 2. Local zero-auth Ollama ALWAYS uses direct local endpoint (never hijacked by ambient AIM_VAULT_LEASE!)
+        if prov_low == "ollama":
             return {
                 "mode": "local-no-auth",
                 "token": None,
                 "proxy_url": None,
             }
 
-        # 4. OS Keyring (`aim-system` / `aim-md` services via joshua_os aim_vault contract)
-        clean_key = (keyring_key or "").strip()
-        if not KEYRING_KEY_RE.match(clean_key):
+        lease = os.environ.get("AIM_VAULT_LEASE", "").strip()
+        proxy_url = os.environ.get("AIM_VAULT_PROXY_URL", "").strip() or None
+
+        # 3. Explicit `aim-vault-proxy` provider uses AIM_VAULT_LEASE + AIM_VAULT_PROXY_URL
+        if prov_low == "aim-vault-proxy":
+            if lease:
+                return {
+                    "mode": "aim-vault-lease",
+                    "token": lease,
+                    "proxy_url": proxy_url,
+                }
             return {"mode": "unconfigured", "token": None, "proxy_url": None}
-        for service_name in ("aim-system", "aim-md"):
-            try:
-                secret = self._keyring_getter(service_name, clean_key)
-                if secret and secret.strip():
-                    return {
-                        "mode": "os-keyring",
-                        "token": secret.strip(),
-                        "proxy_url": None,
-                    }
-            except Exception:
-                continue
+
+        # 4. `openai-compat` / custom providers: prefer OS Keyring first, then AIM_VAULT_LEASE without hijacking custom base_url
+        clean_key = (keyring_key or "").strip()
+        if KEYRING_KEY_RE.match(clean_key):
+            for service_name in ("aim-system", "aim-md"):
+                try:
+                    secret = self._keyring_getter(service_name, clean_key)
+                    if secret and secret.strip():
+                        return {
+                            "mode": "os-keyring",
+                            "token": secret.strip(),
+                            "proxy_url": None,
+                        }
+                except Exception:
+                    continue
+
+        if lease:
+            return {
+                "mode": "aim-vault-lease",
+                "token": lease,
+                "proxy_url": None,
+            }
 
         return {"mode": "unconfigured", "token": None, "proxy_url": None}
 
@@ -149,17 +238,26 @@ class AiVaultAssistant:
             return self._custom_llm_fn(system_prompt, user_prompt)
 
         cfg = self.load_config()
-        provider = cfg["provider"].lower()
+        provider = cfg["provider"].strip().lower()
         creds = self.broker.resolve_llm_credentials(
             provider=provider,
             keyring_key=cfg["keyring_key"],
             ephemeral_token=ephemeral_token,
         )
-        base_url = validate_outbound_http_url(creds["proxy_url"] or cfg["base_url"])
+        target_base = (
+            creds["proxy_url"]
+            if (provider == "aim-vault-proxy" and creds.get("proxy_url"))
+            else cfg["base_url"]
+        )
+        base_url = validate_outbound_http_url(str(target_base))
 
         if provider == "ollama":
+            ollama_headers: dict[str, str] = {}
+            if creds["token"]:
+                ollama_headers["Authorization"] = f"Bearer {creds['token']}"
             resp = requests.post(
                 f"{base_url}/api/chat",
+                headers=ollama_headers or None,
                 json={
                     "model": cfg["model"],
                     "stream": False,
@@ -181,7 +279,7 @@ class AiVaultAssistant:
         if creds["mode"] == "os-keyring" and parsed_base.scheme.lower() != "https" and not is_loopback:
             raise ValueError("Refusing to transmit OS Keyring credential over non-HTTPS remote URL.")
 
-        headers: dict[str, str] = {"Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json"}
         if creds["token"]:
             headers["Authorization"] = f"Bearer {creds['token']}"
 
@@ -211,6 +309,7 @@ class AiVaultAssistant:
         doc = self.fs.read_note(rel_path)
         meta = self.index.get_note_metadata(doc.path) or {"title": Path(doc.path).stem, "tags": []}
         outline = self.index.get_outline(doc.path)
+        fallback_reason = "empty_response"
 
         try:
             answer = self._invoke_llm(
@@ -220,15 +319,14 @@ class AiVaultAssistant:
             )
             if answer:
                 return {"path": doc.path, "mode": "llm", "summary": answer}
-        except Exception:
-            pass
+        except Exception as exc:
+            fallback_reason = _format_scrubbed_fallback_reason(exc)
 
-        # Air-gapped deterministic extractive summary fallback
         body = FRONTMATTER_RE.sub("", doc.content).strip()
         prose_lines = [
-            ln.strip()
-            for ln in body.splitlines()
-            if ln.strip() and not ln.strip().startswith(("#", "```", "~~~", "---"))
+            stripped
+            for stripped, _eol, masked in _mask_body_prose_lines(body)
+            if masked.strip() and not stripped.strip().startswith("---")
         ]
         headings = [h["text"] for h in outline["headings"]]
         tasks = outline["tasks"]
@@ -240,11 +338,12 @@ class AiVaultAssistant:
         if tasks:
             bullets.append(f"- **Tasks:** {done_cnt}/{len(tasks)} completed")
         for ln in prose_lines[:3]:
-            bullets.append(f"- {ln[:180]}")
+            bullets.append(f"- {ln.strip()[:180]}")
 
         return {
             "path": doc.path,
             "mode": "local_extractive",
+            "fallback_reason": fallback_reason,
             "summary": "\n".join(bullets),
         }
 
@@ -252,6 +351,7 @@ class AiVaultAssistant:
         doc = self.fs.read_note(rel_path)
         outline = self.index.get_outline(doc.path)
         existing_texts = {t["text"].lower() for t in outline["tasks"]}
+        fallback_reason = "empty_response"
 
         try:
             raw_llm = self._invoke_llm(
@@ -267,52 +367,67 @@ class AiVaultAssistant:
             filtered = [t for t in llm_tasks if t and t.lower() not in existing_texts]
             if filtered:
                 return {"path": doc.path, "mode": "llm", "tasks": filtered[:12]}
-        except Exception:
-            pass
+        except Exception as exc:
+            fallback_reason = _format_scrubbed_fallback_reason(exc)
 
         body = FRONTMATTER_RE.sub("", doc.content)
         candidates: list[str] = []
-        for ln in body.splitlines():
-            m = ACTION_LINE_RE.match(ln)
+        for stripped, _eol, masked in _mask_body_prose_lines(body):
+            if not masked.strip():
+                continue
+            m = ACTION_LINE_RE.match(stripped)
             if m:
                 item = m.group(1).strip()
                 if item and item.lower() not in existing_texts and item not in candidates:
                     candidates.append(item)
 
-        return {"path": doc.path, "mode": "local_extractive", "tasks": candidates}
+        return {
+            "path": doc.path,
+            "mode": "local_extractive",
+            "fallback_reason": fallback_reason,
+            "tasks": candidates,
+        }
 
-    def suggest_wikilinks(self, rel_path: str) -> dict[str, Any]:
-        doc = self.fs.read_note(rel_path)
-        all_notes = self.index.list_notes_for_query()
-
-        fm_match = FRONTMATTER_RE.match(doc.content)
-        body = doc.content[fm_match.end() :] if fm_match else doc.content
-        # Mask existing [[...]] links and code blocks before scanning
-        scrubbed = re.sub(r"`{3,}[\s\S]*?`{3,}", " ", body)
-        scrubbed = re.sub(r"!?\[\[[^\]]+\]\]", " ", scrubbed)
+    @staticmethod
+    def _scan_unlinked_terms_in_body(
+        doc_path: str,
+        body: str,
+        all_notes: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        masked_prose = "\n".join(masked for _raw, _eol, masked in _mask_body_prose_lines(body) if masked)
+        raw_prose = "\n".join(raw for raw, _eol, masked in _mask_body_prose_lines(body) if masked)
 
         suggestions: list[dict[str, Any]] = []
         for other in all_notes:
-            if other["path"] == doc.path:
+            if other["path"] == doc_path:
                 continue
-            terms = []
+            terms: list[str] = []
             if len(other["title"]) >= 3:
                 terms.append(other["title"])
             if len(other["stem"]) >= 3 and other["stem"].lower() != other["title"].lower():
                 terms.append(other["stem"])
 
             for term in terms:
-                matches = list(re.finditer(rf"\b{re.escape(term)}\b", scrubbed, flags=re.IGNORECASE))
+                matches = list(re.finditer(rf"\b{re.escape(term)}\b", masked_prose, flags=re.IGNORECASE))
                 if matches:
+                    first_m = matches[0]
+                    matched_exact = raw_prose[first_m.start() : first_m.end()]
                     suggestions.append({
                         "target_path": other["path"],
                         "target_stem": other["stem"],
                         "target_title": other["title"],
-                        "matched_term": matches[0].group(0),
+                        "matched_term": matched_exact,
                         "occurrences": len(matches),
                     })
                     break
+        return suggestions
 
+    def suggest_wikilinks(self, rel_path: str) -> dict[str, Any]:
+        doc = self.fs.read_note(rel_path)
+        all_notes = self.index.list_notes_for_query()
+        fm_match = FRONTMATTER_RE.match(doc.content)
+        body = doc.content[fm_match.end() :] if fm_match else doc.content
+        suggestions = self._scan_unlinked_terms_in_body(doc.path, body, all_notes)
         return {"path": doc.path, "suggestions": suggestions}
 
     def apply_wikilinks(
@@ -321,67 +436,53 @@ class AiVaultAssistant:
         target_paths: list[str],
         expected_etag: str | None = None,
     ) -> dict[str, Any]:
-        doc = self.fs.read_note(rel_path)
-        suggested = {
-            s["target_path"]: s for s in self.suggest_wikilinks(doc.path)["suggestions"]
-        }
+        with self.fs.write_lock():
+            doc = self.fs.read_note(rel_path)
+            all_notes = self.index.list_notes_for_query()
+            fm_match = FRONTMATTER_RE.match(doc.content)
+            prefix = doc.content[: fm_match.end()] if fm_match else ""
+            body = doc.content[fm_match.end() :] if fm_match else doc.content
 
-        fm_match = FRONTMATTER_RE.match(doc.content)
-        prefix = doc.content[: fm_match.end()] if fm_match else ""
-        body = doc.content[fm_match.end() :] if fm_match else doc.content
+            suggested = {
+                s["target_path"]: s for s in self._scan_unlinked_terms_in_body(doc.path, body, all_notes)
+            }
 
-        linked_count = 0
-        for tp in target_paths:
-            info = suggested.get(tp)
-            if not info:
-                continue
-            term = info["matched_term"]
-            stem = info["target_stem"]
-
-            # Replace first unlinked occurrence outside headings and existing [[...]]
-            lines = body.splitlines(keepends=True)
-            in_fence = False
-            for idx_l, line in enumerate(lines):
-                if line.lstrip().startswith(("```", "~~~")):
-                    in_fence = not in_fence
+            linked_count = 0
+            for tp in target_paths:
+                info = suggested.get(tp)
+                if not info:
                     continue
-                if in_fence or line.lstrip().startswith("#"):
-                    continue
-                # Split around existing [[...]] spans so we never nest wikilinks
-                segments = re.split(r"(!?\[\[[^\]]+\]\])", line)
-                replaced_here = False
-                for s_idx in range(0, len(segments), 2):
-                    def _repl(m: re.Match[str]) -> str:
-                        found = m.group(0)
-                        if found == stem:
-                            return f"[[{stem}]]"
-                        return f"[[{stem}|{found}]]"
+                term = info["matched_term"]
+                stem = info["target_stem"]
+                term_re = re.compile(rf"\b{re.escape(term)}\b", flags=re.IGNORECASE)
 
-                    new_seg, n = re.subn(
-                        rf"\b{re.escape(term)}\b",
-                        _repl,
-                        segments[s_idx],
-                        count=1,
-                        flags=re.IGNORECASE,
-                    )
-                    if n > 0:
-                        segments[s_idx] = new_seg
-                        replaced_here = True
-                        linked_count += 1
-                        break
-                if replaced_here:
-                    lines[idx_l] = "".join(segments)
-                    break
-            body = "".join(lines)
+                line_entries = _mask_body_prose_lines(body)
+                rebuilt_lines: list[str] = []
+                replaced = False
 
-        updated_content = prefix + body
-        updated = self.fs.write_note(
-            doc.path,
-            updated_content,
-            expected_etag=expected_etag if expected_etag is not None else doc.etag,
-        )
-        self.index.index_file(updated.path)
-        return {**updated.to_dict(), "linked_count": linked_count}
+                for stripped, eol, masked in line_entries:
+                    if not replaced and masked:
+                        m = term_re.search(masked)
+                        if m is not None:
+                            start, end = m.span()
+                            found = stripped[start:end]
+                            wikilink_str = f"[[{stem}]]" if found == stem else f"[[{stem}|{found}]]"
+                            rebuilt_lines.append(f"{stripped[:start]}{wikilink_str}{stripped[end:]}{eol}")
+                            replaced = True
+                            linked_count += 1
+                            continue
+                    rebuilt_lines.append(f"{stripped}{eol}")
+
+                body = "".join(rebuilt_lines)
+
+            updated_content = prefix + body
+            updated = self.fs.write_note(
+                doc.path,
+                updated_content,
+                expected_etag=expected_etag if expected_etag is not None else doc.etag,
+            )
+            self.index.index_file(updated.path)
+            return {**updated.to_dict(), "linked_count": linked_count}
 
     def ask_vault(
         self,
@@ -407,6 +508,7 @@ class AiVaultAssistant:
             context_blocks.append(f"### [[{hit['path']}]] ({hit['title']})\n{excerpt}")
 
         joined_context = "\n\n".join(context_blocks) if context_blocks else "(No matching notes found)"
+        fallback_reason = "empty_response"
         try:
             answer = self._invoke_llm(
                 "Answer the user's question grounded strictly in the provided vault excerpts. Cite sources using [[NoteName]].",
@@ -415,8 +517,8 @@ class AiVaultAssistant:
             )
             if answer:
                 return {"mode": "llm", "answer": answer, "citations": citations}
-        except Exception:
-            pass
+        except Exception as exc:
+            fallback_reason = _format_scrubbed_fallback_reason(exc)
 
         if not citations:
             fallback = "No matching notes were found in the active vault for that query."
@@ -426,4 +528,9 @@ class AiVaultAssistant:
                 lines.append(f"- **[[{c['path']}]]** ({c['title']}): {c['snippet']}")
             fallback = "\n".join(lines)
 
-        return {"mode": "local_extractive", "answer": fallback, "citations": citations}
+        return {
+            "mode": "local_extractive",
+            "fallback_reason": fallback_reason,
+            "answer": fallback,
+            "citations": citations,
+        }
