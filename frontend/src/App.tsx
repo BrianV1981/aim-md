@@ -136,6 +136,9 @@ export const App: React.FC = () => {
   });
   const [offlineDrafts, setOfflineDrafts] = useState<OfflineDraftEntry[]>([]);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState(false);
+  const [autoSyncIntervalSec, setAutoSyncIntervalSec] = useState(120);
+  const [autoSyncState, setAutoSyncState] = useState<"idle" | "syncing" | "attention">("idle");
   const [publishModalOpen, setPublishModalOpen] = useState(false);
   const [conflictData, setConflictData] = useState<{
     serverEtag: string | null;
@@ -184,6 +187,10 @@ export const App: React.FC = () => {
   const inFlightSavesRef = useRef<Map<string, Promise<NotePayload | null>>>(new Map());
   const notePersistedRef = useRef<Map<string, { etag: string | null; content: string }>>(new Map());
   const offlineFlushLockRef = useRef<boolean>(false);
+  const autoSyncLockRef = useRef<boolean>(false);
+  const autoSyncDebounceRef = useRef<number | null>(null);
+  const autoSyncEnabledRef = useRef<boolean>(false);
+  autoSyncEnabledRef.current = autoSyncEnabled;
 
   const activeVault = useMemo(
     () => vaults.find((v) => v.id === activeVaultId) ?? null,
@@ -326,6 +333,15 @@ export const App: React.FC = () => {
                 setSaveState("saved");
               } else {
                 setSaveState("dirty");
+              }
+              if (autoSyncEnabledRef.current) {
+                if (autoSyncDebounceRef.current !== null) {
+                  window.clearTimeout(autoSyncDebounceRef.current);
+                }
+                autoSyncDebounceRef.current = window.setTimeout(() => {
+                  autoSyncDebounceRef.current = null;
+                  window.dispatchEvent(new CustomEvent("aim-md-trigger-autosync"));
+                }, 5000);
               }
               Promise.all([
                 aimApi.getBacklinks(snapshot.vaultId, updated.path),
@@ -786,9 +802,68 @@ export const App: React.FC = () => {
   }, [openNote]);
 
   useEffect(() => {
-    if (!activeVaultId) return;
+    if (!activeVaultId) {
+      setAutoSyncEnabled(false);
+      setAutoSyncState("idle");
+      return;
+    }
     listOfflineDrafts(activeVaultId).then(setOfflineDrafts).catch(() => {});
+    aimApi
+      .getSyncStatus(activeVaultId)
+      .then((st) => {
+        if (activeVaultIdRef.current === activeVaultId) {
+          setAutoSyncEnabled(Boolean(st.target_config?.auto_sync_enabled));
+          setAutoSyncIntervalSec(Number(st.target_config?.auto_sync_interval_sec) || 120);
+          setAutoSyncState("idle");
+        }
+      })
+      .catch(() => {});
   }, [activeVaultId]);
+
+  const runBackgroundAutoSync = useCallback(async () => {
+    const vid = activeVaultIdRef.current;
+    if (!vid || activeVaultReadOnlyRef.current || autoSyncLockRef.current) return;
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    autoSyncLockRef.current = true;
+    setAutoSyncState("syncing");
+    try {
+      await flushOfflineQueue();
+      const res = await aimApi.runSync(vid, {});
+      setAutoSyncState("idle");
+      const remoteChanges = (res.pulled ?? 0) + (res.merged ?? 0) + (res.conflicts ?? 0);
+      if (remoteChanges > 0 && activeVaultIdRef.current === vid) {
+        await refreshVaultSidebarsRef.current(vid, activeNoteRef.current?.path);
+        const curNote = activeNoteRef.current;
+        if (curNote) {
+          const noteKey = `${vid}::${curNote.path}`;
+          const persisted = notePersistedRef.current.get(noteKey)?.content ?? curNote.content;
+          if (draftContentRef.current === persisted) {
+            await openNote(curNote.path, vid, { skipFlush: true });
+          }
+        }
+      }
+    } catch {
+      setAutoSyncState("attention");
+    } finally {
+      autoSyncLockRef.current = false;
+    }
+  }, [flushOfflineQueue, openNote]);
+
+  useEffect(() => {
+    if (!activeVaultId || !autoSyncEnabled || activeVault?.read_only) return;
+    const intervalMs = Math.max(30_000, autoSyncIntervalSec * 1000);
+    const timer = window.setInterval(() => {
+      runBackgroundAutoSync().catch(() => {});
+    }, intervalMs);
+    const onSaveTrigger = () => {
+      runBackgroundAutoSync().catch(() => {});
+    };
+    window.addEventListener("aim-md-trigger-autosync", onSaveTrigger);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("aim-md-trigger-autosync", onSaveTrigger);
+    };
+  }, [activeVaultId, autoSyncEnabled, autoSyncIntervalSec, activeVault?.read_only, runBackgroundAutoSync]);
 
   useEffect(() => {
     const onOnline = () => {
@@ -1099,9 +1174,23 @@ export const App: React.FC = () => {
           />
           <MatrixButton
             label={
-              offlineDrafts.length > 0 ? `SYNC · QUEUED (${offlineDrafts.length})` : "SYNC"
+              offlineDrafts.length > 0
+                ? `SYNC · QUEUED (${offlineDrafts.length})`
+                : autoSyncState === "syncing"
+                ? "SYNCING…"
+                : autoSyncEnabled && autoSyncState === "attention"
+                ? "SYNC · RETRY"
+                : autoSyncEnabled
+                ? "SYNC · AUTO"
+                : "SYNC"
             }
-            variant={offlineDrafts.length > 0 ? "primary" : "outline"}
+            variant={
+              offlineDrafts.length > 0
+                ? "primary"
+                : autoSyncEnabled && autoSyncState === "attention"
+                ? "amber"
+                : "outline"
+            }
             icon={<Cloud size={13} />}
             disabled={!activeVaultId}
             onClick={() => setSyncModalOpen(true)}
@@ -1523,7 +1612,12 @@ export const App: React.FC = () => {
         offlineDrafts={offlineDrafts}
         onClose={() => setSyncModalOpen(false)}
         onFlushOfflineQueue={flushOfflineQueue}
-        onSyncCompleted={async () => {
+        onSyncCompleted={async (latestCfg) => {
+          if (latestCfg) {
+            setAutoSyncEnabled(Boolean(latestCfg.auto_sync_enabled));
+            setAutoSyncIntervalSec(Number(latestCfg.auto_sync_interval_sec) || 120);
+            setAutoSyncState("idle");
+          }
           if (!activeVaultId) return;
           await refreshVaultSidebars(activeVaultId, activeNote?.path);
           if (activeNote) await openNote(activeNote.path);

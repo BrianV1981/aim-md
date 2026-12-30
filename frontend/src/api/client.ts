@@ -207,7 +207,25 @@ export interface SyncTargetConfig {
   git_remote: string;
   git_branch: string;
   encrypt_aimenc1: boolean;
+  auto_sync_enabled?: boolean;
+  auto_sync_interval_sec?: number;
   device_id: string;
+}
+
+export interface StoredSecretsSummary {
+  keyring_available: boolean;
+  has_passphrase: boolean;
+  has_peer_token: boolean;
+  has_webdav_creds: boolean;
+  has_s3_creds: boolean;
+}
+
+export interface HostPairingStatus {
+  active: boolean;
+  token_hint: string | null;
+  endpoint: string | null;
+  encrypt_aimenc1: boolean;
+  created_at: string | null;
 }
 
 export interface SyncStatusResponse {
@@ -216,6 +234,25 @@ export interface SyncStatusResponse {
   last_result: Record<string, unknown> | null;
   tracked_files: number;
   target_config: SyncTargetConfig;
+  stored_secrets?: StoredSecretsSummary;
+  host_pairing?: HostPairingStatus;
+}
+
+export interface NetworkEndpointCandidate {
+  ip: string;
+  label: string;
+  url: string;
+  kind: "tailscale" | "lan" | "loopback";
+}
+
+export interface PairingInviteResponse {
+  pairing_code: string;
+  endpoint: string;
+  vault_id: string;
+  vault_name: string;
+  encrypt_aimenc1: boolean;
+  token_hint: string;
+  created_at: string;
 }
 
 export interface SyncRunResponse {
@@ -547,6 +584,83 @@ export const aimApi = {
   getSyncStatus: (vaultId: string) =>
     requestJson<SyncStatusResponse>(`/api/vaults/${vaultId}/sync/status`),
 
+  getSyncNetworkEndpoints: (vaultId: string) =>
+    requestJson<{
+      is_loopback_bind: boolean;
+      bind_host: string;
+      port: number;
+      endpoints: NetworkEndpointCandidate[];
+    }>(`/api/vaults/${vaultId}/sync/network-endpoints`),
+
+  createSyncPairingInvite: (
+    vaultId: string,
+    payload: {
+      endpoint: string;
+      encrypt_aimenc1?: boolean;
+      passphrase?: string;
+      remember_secrets?: boolean;
+    }
+  ) =>
+    requestJson<{
+      invite: PairingInviteResponse;
+      stored_secrets: StoredSecretsSummary;
+      is_loopback_bind: boolean;
+    }>(`/api/vaults/${vaultId}/sync/pairing/create`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  revokeSyncPairingInvite: (vaultId: string) =>
+    requestJson<{ revoked: boolean; host_pairing: HostPairingStatus }>(
+      `/api/vaults/${vaultId}/sync/pairing`,
+      { method: "DELETE" }
+    ),
+
+  applySyncPairingCode: (
+    vaultId: string,
+    payload: {
+      pairing_code: string;
+      passphrase?: string;
+      remember_secrets?: boolean;
+      auto_sync_enabled?: boolean;
+      auto_sync_interval_sec?: number;
+    }
+  ) =>
+    requestJson<{
+      config: SyncTargetConfig;
+      paired_vault_name: string;
+      stored_secrets: StoredSecretsSummary;
+      ephemeral_auth_token?: string | null;
+    }>(`/api/vaults/${vaultId}/sync/pairing/apply`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  saveSyncCredentials: (
+    vaultId: string,
+    payload: {
+      passphrase?: string;
+      auth_token?: string;
+      username?: string;
+      password?: string;
+      access_key_id?: string;
+      secret_access_key?: string;
+    }
+  ) =>
+    requestJson<{ stored_secrets: StoredSecretsSummary }>(
+      `/api/vaults/${vaultId}/sync/credentials`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  clearSyncCredentials: (vaultId: string) =>
+    requestJson<{ cleared: boolean; stored_secrets: StoredSecretsSummary }>(
+      `/api/vaults/${vaultId}/sync/credentials`,
+      { method: "DELETE" }
+    ),
+
   saveSyncConfig: (vaultId: string, config: SyncTargetConfig) =>
     requestJson<{ config: SyncTargetConfig }>(`/api/vaults/${vaultId}/sync/config`, {
       method: "PUT",
@@ -556,6 +670,7 @@ export const aimApi = {
   runSync: (
     vaultId: string,
     payload: Partial<SyncTargetConfig> & {
+      remember_secrets?: boolean;
       passphrase?: string;
       auth_token?: string;
       username?: string;

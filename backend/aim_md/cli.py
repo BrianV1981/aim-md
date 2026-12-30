@@ -25,7 +25,9 @@ from aim_md.sync_engine import (
     S3SyncTransport,
     SyncEngine,
     WebDavSyncTransport,
+    validate_outbound_http_url,
 )
+from aim_md.sync_pairing import detect_local_network_endpoints, parse_pairing_code
 from aim_md.vault_fs import ConcurrencyConflictError, NoteNotFoundError, VaultFS
 from aim_md.vault_registry import VaultConfig, VaultRegistry
 
@@ -525,77 +527,219 @@ def sync_status_cmd(vault_arg: str | None, config_path: str | None, as_json: boo
         )
 
 
+@sync_group.command("pair-init")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
+@click.option("--endpoint", default=None, help="Reachable peer URL (auto-detects Tailscale/LAN IP if omitted).")
+@click.option("--port", default=8765, show_default=True, type=int, help="Port used when auto-detecting endpoint.")
+@click.option("--encrypt/--no-encrypt", default=True, show_default=True, help="Require AIMENC1 AES-256-GCM wire E2EE.")
+@click.option("--save-keyring/--no-save-keyring", default=True, show_default=True, help="Store AIM_MD_SYNC_PASSPHRASE in OS Keyring if set.")
+@click.option("--json", "as_json", is_flag=True, default=False)
+def sync_pair_init_cmd(
+    vault_arg: str | None,
+    config_path: str | None,
+    endpoint: str | None,
+    port: int,
+    encrypt: bool,
+    save_keyring: bool,
+    as_json: bool,
+) -> None:
+    """Generate a 1-click `aimpair1:` pairing invite code for this vault (headless-friendly)."""
+    _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
+    engine = SyncEngine(fs, idx)
+
+    resolved_ep = endpoint
+    if not resolved_ep:
+        detected = detect_local_network_endpoints(port=port)
+        resolved_ep = detected[0]["url"]
+
+    try:
+        fs._ensure_writable()
+        invite = engine.pairing.create_invite(
+            endpoint=resolved_ep,
+            vault_id=vc.id,
+            vault_name=vc.name,
+            encrypt_aimenc1=encrypt,
+            validate_url_fn=validate_outbound_http_url,
+        )
+        env_pw = os.environ.get("AIM_MD_SYNC_PASSPHRASE", "").strip()
+        if save_keyring and env_pw:
+            engine.credentials.set_secret("passphrase", env_pw)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        click.echo(json.dumps(invite, indent=2))
+    else:
+        click.echo(invite["pairing_code"])
+
+
+@sync_group.command("pair-join")
+@click.argument("pairing_code")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
+@click.option("--save-keyring/--no-save-keyring", default=True, show_default=True)
+@click.option("--auto-sync/--no-auto-sync", default=True, show_default=True)
+@click.option("--json", "as_json", is_flag=True, default=False)
+def sync_pair_join_cmd(
+    pairing_code: str,
+    vault_arg: str | None,
+    config_path: str | None,
+    save_keyring: bool,
+    auto_sync: bool,
+    as_json: bool,
+) -> None:
+    """Pair this vault to a remote device using an `aimpair1:` invite code."""
+    _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
+    engine = SyncEngine(fs, idx)
+    env_pw = os.environ.get("AIM_MD_SYNC_PASSPHRASE", "").strip() or None
+    try:
+        parsed = parse_pairing_code(pairing_code, validate_url_fn=validate_outbound_http_url)
+        applied = engine.apply_pairing_code(
+            raw_code=pairing_code,
+            passphrase=env_pw,
+            remember_secrets=save_keyring,
+            auto_sync_enabled=auto_sync,
+        )
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        click.echo(json.dumps(applied, indent=2))
+    else:
+        click.echo(
+            f"[{vc.id}] paired -> {parsed['endpoint']} (peer_vault_id={parsed['peer_vault_id']}, e2ee={parsed['encrypt_aimenc1']})"
+        )
+
+
+@sync_group.command("pair-revoke")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
+def sync_pair_revoke_cmd(vault_arg: str | None, config_path: str | None) -> None:
+    """Revoke any active `aimpair1:` host pairing token for this vault."""
+    _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
+    engine = SyncEngine(fs, idx)
+    engine.pairing.revoke()
+    click.echo(f"[{vc.id}] revoked active host pairing token.")
+
+
+@sync_group.command("forget-keys")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
+def sync_forget_keys_cmd(vault_arg: str | None, config_path: str | None) -> None:
+    """Remove all OS Keyring sync credentials stored for this vault."""
+    _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
+    engine = SyncEngine(fs, idx)
+    engine.credentials.clear_all()
+    click.echo(f"[{vc.id}] cleared stored OS Keyring sync credentials.")
+
+
 @sync_group.command("run")
 @click.option("--vault", "vault_arg", default=None)
 @click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
-@click.option("--transport", type=click.Choice(["peer", "webdav", "s3", "git"]), required=True)
-@click.option("--endpoint", default="", help="Peer base URL, WebDAV URL, or S3/R2 endpoint.")
-@click.option("--peer-vault-id", default="", help="Target vault ID on LAN/Tailscale peer.")
-@click.option("--bucket", default="", help="S3/R2 bucket name.")
-@click.option("--prefix", default="aim-md", show_default=True, help="S3/R2 object prefix.")
-@click.option("--region", default="auto", show_default=True, help="S3/R2 region.")
-@click.option("--remote", "git_remote", default="origin", show_default=True)
-@click.option("--branch", "git_branch", default="main", show_default=True)
-@click.option("--encrypt/--no-encrypt", default=False, help="Enable AIMENC1 AES-256-GCM encryption.")
+@click.option("--transport", type=click.Choice(["peer", "webdav", "s3", "git"]), default=None, help="Transport (defaults to saved vault sync target).")
+@click.option("--endpoint", default=None, help="Peer base URL, WebDAV URL, or S3/R2 endpoint.")
+@click.option("--peer-vault-id", default=None, help="Target vault ID on LAN/Tailscale peer.")
+@click.option("--bucket", default=None, help="S3/R2 bucket name.")
+@click.option("--prefix", default=None, help="S3/R2 object prefix.")
+@click.option("--region", default=None, help="S3/R2 region.")
+@click.option("--remote", "git_remote", default=None)
+@click.option("--branch", "git_branch", default=None)
+@click.option("--encrypt/--no-encrypt", default=None, help="Enable AIMENC1 AES-256-GCM encryption (defaults to saved target config).")
 @click.option("--json", "as_json", is_flag=True, default=False)
 def sync_run_cmd(
     vault_arg: str | None,
     config_path: str | None,
-    transport: str,
-    endpoint: str,
-    peer_vault_id: str,
-    bucket: str,
-    prefix: str,
-    region: str,
-    git_remote: str,
-    git_branch: str,
-    encrypt: bool,
+    transport: str | None,
+    endpoint: str | None,
+    peer_vault_id: str | None,
+    bucket: str | None,
+    prefix: str | None,
+    region: str | None,
+    git_remote: str | None,
+    git_branch: str | None,
+    encrypt: bool | None,
     as_json: bool,
 ) -> None:
     _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
     fs = VaultFS(vc.path, read_only=vc.read_only)
     idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
     engine = SyncEngine(fs, idx)
-    if transport == "git" and encrypt:
+    saved_cfg = engine.load_target_config()
+
+    resolved_transport = (transport or saved_cfg.get("transport") or "peer").strip().lower()
+    resolved_endpoint = (endpoint if endpoint is not None else (saved_cfg.get("endpoint") or "")).strip()
+    resolved_peer_vid = (peer_vault_id if peer_vault_id is not None else (saved_cfg.get("peer_vault_id") or "")).strip()
+    resolved_bucket = (bucket if bucket is not None else (saved_cfg.get("bucket") or "")).strip()
+    resolved_prefix = prefix if prefix is not None else (saved_cfg.get("prefix") or "aim-md")
+    resolved_region = region if region is not None else (saved_cfg.get("region") or "auto")
+    resolved_git_remote = git_remote or saved_cfg.get("git_remote") or "origin"
+    resolved_git_branch = git_branch or saved_cfg.get("git_branch") or "main"
+    resolved_encrypt = bool(encrypt) if encrypt is not None else bool(saved_cfg.get("encrypt_aimenc1", False))
+
+    if resolved_transport == "git" and resolved_encrypt:
         raise click.ClickException(
             "AIMENC1 transport encryption is not supported with Git sync; use S3, WebDAV, or Peer sync with --encrypt."
         )
-    passphrase = os.environ.get("AIM_MD_SYNC_PASSPHRASE") if encrypt else None
-    if encrypt and not passphrase:
-        raise click.ClickException("Set AIM_MD_SYNC_PASSPHRASE environment variable when --encrypt is used.")
+    cred = engine.credentials
+    passphrase = (
+        (os.environ.get("AIM_MD_SYNC_PASSPHRASE") or cred.get_secret("passphrase"))
+        if resolved_encrypt
+        else None
+    )
+    if resolved_encrypt and not passphrase:
+        raise click.ClickException(
+            "AIMENC1 encryption requires AIM_MD_SYNC_PASSPHRASE or a passphrase saved in OS Keyring."
+        )
 
     try:
-        if transport == "git":
+        if resolved_transport == "git":
             res = GitSyncTransport(
                 fs.root,
-                remote=git_remote,
-                branch=git_branch,
+                remote=resolved_git_remote,
+                branch=resolved_git_branch,
                 read_only=fs.read_only,
             ).sync(engine.device_id)
             idx.sync_vault()
-        elif transport == "peer":
-            if not endpoint or not peer_vault_id:
-                raise click.ClickException("--endpoint and --peer-vault-id are required for peer sync.")
-            tx = LanPeerSyncTransport(endpoint, peer_vault_id, auth_token=os.environ.get("AIM_MD_PEER_TOKEN"))
+        elif resolved_transport == "peer":
+            if not resolved_endpoint or not resolved_peer_vid:
+                raise click.ClickException("--endpoint and --peer-vault-id (or a paired target) are required for peer sync.")
+            peer_tok = os.environ.get("AIM_MD_PEER_TOKEN") or cred.get_secret("peer_token")
+            tx = LanPeerSyncTransport(resolved_endpoint, resolved_peer_vid, auth_token=peer_tok)
             res = engine.sync_with_peer(tx, passphrase=passphrase)
-        elif transport == "webdav":
-            if not endpoint:
+        elif resolved_transport == "webdav":
+            if not resolved_endpoint:
                 raise click.ClickException("--endpoint is required for WebDAV sync.")
             tx_dav = WebDavSyncTransport(
-                endpoint,
-                username=os.environ.get("AIM_MD_WEBDAV_USER"),
-                password=os.environ.get("AIM_MD_WEBDAV_PASS"),
-                bearer_token=os.environ.get("AIM_MD_WEBDAV_TOKEN"),
+                resolved_endpoint,
+                username=os.environ.get("AIM_MD_WEBDAV_USER") or cred.get_secret("webdav_user"),
+                password=os.environ.get("AIM_MD_WEBDAV_PASS") or cred.get_secret("webdav_pass"),
+                bearer_token=os.environ.get("AIM_MD_WEBDAV_TOKEN") or cred.get_secret("webdav_token"),
             )
             res = {"transport": "webdav", **engine.sync_with_transport(tx_dav, passphrase=passphrase)}
         else:
-            ak = os.environ.get("AIM_MD_S3_ACCESS_KEY", "")
-            sk = os.environ.get("AIM_MD_S3_SECRET_KEY", "")
-            if not endpoint or not bucket or not ak or not sk:
+            ak = os.environ.get("AIM_MD_S3_ACCESS_KEY") or cred.get_secret("s3_access_key") or ""
+            sk = os.environ.get("AIM_MD_S3_SECRET_KEY") or cred.get_secret("s3_secret_key") or ""
+            if not resolved_endpoint or not resolved_bucket or not ak or not sk:
                 raise click.ClickException(
-                    "S3 sync requires --endpoint, --bucket, AIM_MD_S3_ACCESS_KEY, and AIM_MD_S3_SECRET_KEY."
+                    "S3 sync requires --endpoint, --bucket, and S3 credentials (via OS Keyring or AIM_MD_S3_ACCESS_KEY / AIM_MD_S3_SECRET_KEY)."
                 )
-            tx_s3 = S3SyncTransport(endpoint, bucket, ak, sk, prefix=prefix, region=region)
+            tx_s3 = S3SyncTransport(
+                resolved_endpoint,
+                resolved_bucket,
+                ak,
+                sk,
+                prefix=resolved_prefix,
+                region=resolved_region,
+            )
             res = {"transport": "s3", **engine.sync_with_transport(tx_s3, passphrase=passphrase)}
     except click.ClickException:
         raise

@@ -40,7 +40,9 @@ from aim_md.sync_engine import (
     S3SyncTransport,
     SyncEngine,
     WebDavSyncTransport,
+    validate_outbound_http_url,
 )
+from aim_md.sync_pairing import detect_local_network_endpoints, parse_pairing_code
 from aim_md.vault_fs import (
     ConcurrencyConflictError,
     NoteNotFoundError,
@@ -155,6 +157,8 @@ class SyncTargetConfigRequest(BaseModel):
     git_remote: str = "origin"
     git_branch: str = "main"
     encrypt_aimenc1: bool = False
+    auto_sync_enabled: bool = False
+    auto_sync_interval_sec: int = Field(default=120, ge=30, le=3600)
     device_id: str = ""
 
 
@@ -168,6 +172,33 @@ class SyncRunRequest(BaseModel):
     git_remote: str | None = None
     git_branch: str | None = None
     encrypt_aimenc1: bool | None = None
+    auto_sync_enabled: bool | None = None
+    auto_sync_interval_sec: int | None = None
+    remember_secrets: bool = False
+    passphrase: str | None = None
+    auth_token: str | None = None
+    username: str | None = None
+    password: str | None = None
+    access_key_id: str | None = None
+    secret_access_key: str | None = None
+
+
+class CreatePairingInviteRequest(BaseModel):
+    endpoint: str
+    encrypt_aimenc1: bool = True
+    passphrase: str | None = None
+    remember_secrets: bool = True
+
+
+class ApplyPairingCodeRequest(BaseModel):
+    pairing_code: str
+    passphrase: str | None = None
+    remember_secrets: bool = True
+    auto_sync_enabled: bool = True
+    auto_sync_interval_sec: int = Field(default=120, ge=30, le=3600)
+
+
+class SaveSyncCredentialsRequest(BaseModel):
     passphrase: str | None = None
     auth_token: str | None = None
     username: str | None = None
@@ -1009,21 +1040,108 @@ def create_app(
             headers={**base_headers, "Content-Length": str(total_size)},
         )
 
-    def _verify_peer_auth(authorization: str | None) -> None:
-        required_token = os.environ.get("AIM_MD_PEER_TOKEN", "").strip()
-        if not required_token:
+    def _verify_peer_auth(rt: VaultRuntime, authorization: str | None) -> None:
+        env_token = os.environ.get("AIM_MD_PEER_TOKEN", "").strip()
+        pairing_active = bool(rt.sync.pairing.status().get("active"))
+        if not env_token and not pairing_active:
             raise HTTPException(
                 status_code=403,
-                detail="Peer sync endpoints are disabled until AIM_MD_PEER_TOKEN is configured.",
+                detail="Peer sync endpoints are disabled until a Pairing Invite is generated or AIM_MD_PEER_TOKEN is configured.",
             )
         provided = _extract_bearer(authorization)
-        if not _const_eq(provided, required_token):
+        valid_env = bool(env_token and _const_eq(provided, env_token))
+        valid_pairing = rt.sync.pairing.verify_incoming_token(provided)
+        if not (valid_env or valid_pairing):
             raise HTTPException(status_code=401, detail="Invalid or missing peer Bearer token.")
 
     @app.get("/api/vaults/{vault_id}/sync/status")
     def sync_status(vault_id: str) -> dict[str, Any]:
         rt = get_runtime(vault_id)
         return rt.sync.get_sync_status()
+
+    @app.get("/api/vaults/{vault_id}/sync/network-endpoints")
+    def sync_network_endpoints(vault_id: str, request: Request) -> dict[str, Any]:
+        get_runtime(vault_id)
+        req_port = request.url.port or 8765
+        return {
+            "is_loopback_bind": is_loopback_bind,
+            "bind_host": bind_host,
+            "port": req_port,
+            "endpoints": detect_local_network_endpoints(port=req_port),
+        }
+
+    @app.post("/api/vaults/{vault_id}/sync/pairing/create")
+    def create_sync_pairing_invite(vault_id: str, req: CreatePairingInviteRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        rt.fs._ensure_writable()
+        try:
+            invite = rt.sync.pairing.create_invite(
+                endpoint=req.endpoint,
+                vault_id=rt.config.id,
+                vault_name=rt.config.name,
+                encrypt_aimenc1=req.encrypt_aimenc1,
+                validate_url_fn=validate_outbound_http_url,
+            )
+            if req.remember_secrets and req.passphrase and req.passphrase.strip():
+                rt.sync.credentials.set_secret("passphrase", req.passphrase)
+            return {
+                "invite": invite,
+                "stored_secrets": rt.sync.credentials.presence_summary(),
+                "is_loopback_bind": is_loopback_bind,
+            }
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.delete("/api/vaults/{vault_id}/sync/pairing")
+    def revoke_sync_pairing_invite(vault_id: str) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        rt.fs._ensure_writable()
+        rt.sync.pairing.revoke()
+        return {"revoked": True, "host_pairing": rt.sync.pairing.status()}
+
+    @app.post("/api/vaults/{vault_id}/sync/pairing/apply")
+    def apply_sync_pairing_invite(vault_id: str, req: ApplyPairingCodeRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            parsed = parse_pairing_code(req.pairing_code, validate_url_fn=validate_outbound_http_url)
+            applied = rt.sync.apply_pairing_code(
+                raw_code=req.pairing_code,
+                passphrase=req.passphrase,
+                remember_secrets=req.remember_secrets,
+                auto_sync_enabled=req.auto_sync_enabled,
+                auto_sync_interval_sec=req.auto_sync_interval_sec,
+            )
+            return {
+                **applied,
+                "ephemeral_auth_token": None if req.remember_secrets else parsed["auth_token"],
+            }
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.post("/api/vaults/{vault_id}/sync/credentials")
+    def save_sync_credentials(vault_id: str, req: SaveSyncCredentialsRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        rt.fs._ensure_writable()
+        summary = rt.sync.credentials.save_provided_secrets({
+            "passphrase": req.passphrase,
+            "peer_token": req.auth_token,
+            "webdav_user": req.username,
+            "webdav_pass": req.password,
+            "webdav_token": req.auth_token,
+            "s3_access_key": req.access_key_id,
+            "secret_access_key": req.secret_access_key,
+        })
+        return {"stored_secrets": summary}
+
+    @app.delete("/api/vaults/{vault_id}/sync/credentials")
+    def delete_sync_credentials(vault_id: str) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        summary = rt.sync.credentials.clear_all()
+        return {"cleared": True, "stored_secrets": summary}
 
     @app.put("/api/vaults/{vault_id}/sync/config")
     def update_sync_config(vault_id: str, req: SyncTargetConfigRequest) -> dict[str, Any]:
@@ -1050,14 +1168,17 @@ def create_app(
         except Exception as exc:
             raise _translate_vault_error(exc) from exc
 
-    def _resolve_peer_e2ee_passphrase(want_encrypted: bool) -> str | None:
+    def _resolve_peer_e2ee_passphrase(rt: VaultRuntime, want_encrypted: bool) -> str | None:
         if not want_encrypted:
             return None
-        pw = os.environ.get("AIM_MD_SYNC_PASSPHRASE", "").strip()
+        pw = (
+            rt.sync.credentials.get_secret("passphrase")
+            or os.environ.get("AIM_MD_SYNC_PASSPHRASE", "").strip()
+        )
         if not pw:
             raise HTTPException(
                 status_code=400,
-                detail="Peer daemon does not have AIM_MD_SYNC_PASSPHRASE configured for AIMENC1 wire encryption.",
+                detail="Peer daemon does not have an AIMENC1 passphrase saved in OS Keyring or AIM_MD_SYNC_PASSPHRASE.",
             )
         return pw
 
@@ -1067,9 +1188,9 @@ def create_app(
         authorization: str | None = Header(default=None, alias="Authorization"),
         peer_encrypted: str | None = Header(default=None, alias="X-Aim-Peer-Encrypted"),
     ) -> dict[str, Any]:
-        _verify_peer_auth(authorization)
-        _resolve_peer_e2ee_passphrase(peer_encrypted == "1")
         rt = get_runtime(vault_id)
+        _verify_peer_auth(rt, authorization)
+        _resolve_peer_e2ee_passphrase(rt, peer_encrypted == "1")
         bundle = rt.sync.get_peer_manifest_bundle()
         return {"vault_id": vault_id, **bundle}
 
@@ -1080,9 +1201,9 @@ def create_app(
         authorization: str | None = Header(default=None, alias="Authorization"),
         peer_encrypted: str | None = Header(default=None, alias="X-Aim-Peer-Encrypted"),
     ) -> dict[str, Any]:
-        _verify_peer_auth(authorization)
-        pw = _resolve_peer_e2ee_passphrase(peer_encrypted == "1")
         rt = get_runtime(vault_id)
+        _verify_peer_auth(rt, authorization)
+        pw = _resolve_peer_e2ee_passphrase(rt, peer_encrypted == "1")
         try:
             doc = rt.fs.read_note(path)
             if pw:
@@ -1106,10 +1227,10 @@ def create_app(
         authorization: str | None = Header(default=None, alias="Authorization"),
         peer_encrypted: str | None = Header(default=None, alias="X-Aim-Peer-Encrypted"),
     ) -> dict[str, Any]:
-        _verify_peer_auth(authorization)
-        want_enc = bool(req.encrypted or peer_encrypted == "1")
-        pw = _resolve_peer_e2ee_passphrase(want_enc)
         rt = get_runtime(vault_id)
+        _verify_peer_auth(rt, authorization)
+        want_enc = bool(req.encrypted or peer_encrypted == "1")
+        pw = _resolve_peer_e2ee_passphrase(rt, want_enc)
         try:
             if want_enc:
                 if not req.aimenc1_b64 or req.content is not None:
@@ -1157,8 +1278,8 @@ def create_app(
         expected_etag: str | None = Query(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
-        _verify_peer_auth(authorization)
         rt = get_runtime(vault_id)
+        _verify_peer_auth(rt, authorization)
         try:
             deleted = rt.sync.record_peer_note_deleted(path, expected_etag=expected_etag)
             return {"deleted": deleted}
@@ -1172,9 +1293,9 @@ def create_app(
         authorization: str | None = Header(default=None, alias="Authorization"),
         peer_encrypted: str | None = Header(default=None, alias="X-Aim-Peer-Encrypted"),
     ) -> dict[str, Any]:
-        _verify_peer_auth(authorization)
-        pw = _resolve_peer_e2ee_passphrase(peer_encrypted == "1")
         rt = get_runtime(vault_id)
+        _verify_peer_auth(rt, authorization)
+        pw = _resolve_peer_e2ee_passphrase(rt, peer_encrypted == "1")
         try:
             raw = rt.fs.read_attachment_bytes(path)
             sha = compute_etag(raw)
@@ -1201,10 +1322,10 @@ def create_app(
         authorization: str | None = Header(default=None, alias="Authorization"),
         peer_encrypted: str | None = Header(default=None, alias="X-Aim-Peer-Encrypted"),
     ) -> dict[str, Any]:
-        _verify_peer_auth(authorization)
-        want_enc = bool(req.encrypted or peer_encrypted == "1")
-        pw = _resolve_peer_e2ee_passphrase(want_enc)
         rt = get_runtime(vault_id)
+        _verify_peer_auth(rt, authorization)
+        want_enc = bool(req.encrypted or peer_encrypted == "1")
+        pw = _resolve_peer_e2ee_passphrase(rt, want_enc)
         try:
             if want_enc:
                 if not req.aimenc1_b64 or req.data_b64 is not None:
@@ -1240,8 +1361,8 @@ def create_app(
         expected_sha256: str | None = Query(default=None),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
-        _verify_peer_auth(authorization)
         rt = get_runtime(vault_id)
+        _verify_peer_auth(rt, authorization)
         try:
             deleted = rt.sync.record_peer_attachment_deleted(path, expected_sha256=expected_sha256)
             return {"deleted": deleted}
@@ -1255,14 +1376,32 @@ def create_app(
         transport_kind = (req.transport or cfg.get("transport") or "peer").strip().lower()
         saved_endpoint = (cfg.get("endpoint") or "").strip()
         endpoint = (req.endpoint if req.endpoint is not None else saved_endpoint).strip()
-        allow_env_creds = (not req.endpoint) or _same_http_origin(req.endpoint, saved_endpoint)
+        allow_saved_creds = (not req.endpoint) or _same_http_origin(req.endpoint, saved_endpoint)
         encrypt_flag = req.encrypt_aimenc1 if req.encrypt_aimenc1 is not None else bool(cfg.get("encrypt_aimenc1"))
         if transport_kind == "git" and encrypt_flag:
             raise HTTPException(
                 status_code=400,
                 detail="AIMENC1 transport encryption is not supported with Git sync; use S3, WebDAV, or Peer sync.",
             )
-        passphrase = req.passphrase or (os.environ.get("AIM_MD_SYNC_PASSPHRASE") if allow_env_creds else None) or None
+
+        if req.remember_secrets and allow_saved_creds and not rt.fs.read_only:
+            rt.sync.credentials.save_provided_secrets({
+                "passphrase": req.passphrase,
+                "peer_token": req.auth_token if transport_kind == "peer" else None,
+                "webdav_user": req.username if transport_kind == "webdav" else None,
+                "webdav_pass": req.password if transport_kind == "webdav" else None,
+                "webdav_token": req.auth_token if transport_kind == "webdav" else None,
+                "s3_access_key": req.access_key_id if transport_kind == "s3" else None,
+                "secret_access_key": req.secret_access_key if transport_kind == "s3" else None,
+            })
+
+        cred = rt.sync.credentials
+        passphrase = (
+            req.passphrase
+            or (cred.get_secret("passphrase") if allow_saved_creds else None)
+            or (os.environ.get("AIM_MD_SYNC_PASSPHRASE") if allow_saved_creds else None)
+            or None
+        )
         if encrypt_flag and not passphrase:
             raise HTTPException(status_code=400, detail="AIMENC1 encryption enabled; passphrase required.")
         effective_passphrase = passphrase if encrypt_flag else None
@@ -1284,7 +1423,12 @@ def create_app(
                 peer_vid = (req.peer_vault_id or cfg.get("peer_vault_id") or "").strip()
                 if not endpoint or not peer_vid:
                     raise ValueError("Peer sync requires both endpoint URL and peer_vault_id.")
-                token = req.auth_token or (os.environ.get("AIM_MD_PEER_TOKEN") if allow_env_creds else None) or None
+                token = (
+                    req.auth_token
+                    or (cred.get_secret("peer_token") if allow_saved_creds else None)
+                    or (os.environ.get("AIM_MD_PEER_TOKEN") if allow_saved_creds else None)
+                    or None
+                )
                 peer_tx = LanPeerSyncTransport(peer_url=endpoint, peer_vault_id=peer_vid, auth_token=token)
                 return rt.sync.sync_with_peer(peer_tx, passphrase=effective_passphrase)
 
@@ -1293,9 +1437,21 @@ def create_app(
                     raise ValueError("WebDAV sync requires endpoint URL.")
                 dav_tx = WebDavSyncTransport(
                     base_url=endpoint,
-                    username=req.username or (os.environ.get("AIM_MD_WEBDAV_USER") if allow_env_creds else None),
-                    password=req.password or (os.environ.get("AIM_MD_WEBDAV_PASS") if allow_env_creds else None),
-                    bearer_token=req.auth_token or (os.environ.get("AIM_MD_WEBDAV_TOKEN") if allow_env_creds else None),
+                    username=(
+                        req.username
+                        or (cred.get_secret("webdav_user") if allow_saved_creds else None)
+                        or (os.environ.get("AIM_MD_WEBDAV_USER") if allow_saved_creds else None)
+                    ),
+                    password=(
+                        req.password
+                        or (cred.get_secret("webdav_pass") if allow_saved_creds else None)
+                        or (os.environ.get("AIM_MD_WEBDAV_PASS") if allow_saved_creds else None)
+                    ),
+                    bearer_token=(
+                        req.auth_token
+                        or (cred.get_secret("webdav_token") if allow_saved_creds else None)
+                        or (os.environ.get("AIM_MD_WEBDAV_TOKEN") if allow_saved_creds else None)
+                    ),
                 )
                 return {
                     "transport": "webdav",
@@ -1304,8 +1460,18 @@ def create_app(
 
             if transport_kind == "s3":
                 bucket = (req.bucket or cfg.get("bucket") or "").strip()
-                ak = req.access_key_id or (os.environ.get("AIM_MD_S3_ACCESS_KEY") if allow_env_creds else None) or ""
-                sk = req.secret_access_key or (os.environ.get("AIM_MD_S3_SECRET_KEY") if allow_env_creds else None) or ""
+                ak = (
+                    req.access_key_id
+                    or (cred.get_secret("s3_access_key") if allow_saved_creds else None)
+                    or (os.environ.get("AIM_MD_S3_ACCESS_KEY") if allow_saved_creds else None)
+                    or ""
+                )
+                sk = (
+                    req.secret_access_key
+                    or (cred.get_secret("s3_secret_key") if allow_saved_creds else None)
+                    or (os.environ.get("AIM_MD_S3_SECRET_KEY") if allow_saved_creds else None)
+                    or ""
+                )
                 if not endpoint or not bucket or not ak or not sk:
                     raise ValueError("S3/R2 sync requires endpoint, bucket, access_key_id, and secret_access_key.")
                 s3_tx = S3SyncTransport(

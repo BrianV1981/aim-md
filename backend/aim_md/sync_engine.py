@@ -36,6 +36,7 @@ from aim_md.crypto_aimenc1 import (
 from aim_md.markdown_index import MarkdownIndex
 from aim_md.merge_engine import three_way_merge
 from aim_md.sigv4 import EMPTY_PAYLOAD_SHA256, sign_s3_request
+from aim_md.sync_pairing import PeerPairingStore, SyncCredentialStore, parse_pairing_code
 from aim_md.vault_fs import (
     NoteNotFoundError,
     ReadOnlyVaultError,
@@ -635,6 +636,12 @@ class SyncEngine:
         self.config_path = self.sync_dir / "config.json"
         self._lock_file = self.sync_dir / ".sync.lock"
 
+        vault_scope = hashlib.sha256(
+            os.path.normcase(str(self.fs.root)).encode("utf-8")
+        ).hexdigest()[:20]
+        self.credentials = SyncCredentialStore(vault_scope)
+        self.pairing = PeerPairingStore(self.sync_dir / "peer_pairing.json")
+
         default_dev = re.sub(r"[^a-zA-Z0-9_-]+", "", device_id or platform.node() or "local").lower() or "local"
         self.device_id = default_dev[:32]
 
@@ -718,6 +725,8 @@ class SyncEngine:
             "last_result": st.get("last_result"),
             "tracked_files": len(st.get("base_hashes") or {}),
             "target_config": cfg,
+            "stored_secrets": self.credentials.presence_summary(),
+            "host_pairing": self.pairing.status(),
         }
 
     def save_target_config(self, config: dict[str, Any]) -> dict[str, Any]:
@@ -728,6 +737,13 @@ class SyncEngine:
             raise ValueError(
                 "AIMENC1 transport encryption is not supported with Git sync; use S3, WebDAV, or Peer sync."
             )
+        raw_interval = config.get("auto_sync_interval_sec")
+        try:
+            interval_sec = int(raw_interval) if raw_interval is not None else 120
+        except (TypeError, ValueError):
+            interval_sec = 120
+        interval_sec = max(30, min(3600, interval_sec))
+
         safe_cfg = {
             "transport": transport,
             "endpoint": str(config.get("endpoint") or ""),
@@ -738,6 +754,8 @@ class SyncEngine:
             "git_remote": str(config.get("git_remote") or "origin"),
             "git_branch": str(config.get("git_branch") or "main"),
             "encrypt_aimenc1": encrypt_flag,
+            "auto_sync_enabled": bool(config.get("auto_sync_enabled", False)),
+            "auto_sync_interval_sec": interval_sec,
             "device_id": str(config.get("device_id") or self.device_id),
         }
         self.fs._ensure_writable()
@@ -747,23 +765,59 @@ class SyncEngine:
         return safe_cfg
 
     def load_target_config(self) -> dict[str, Any]:
+        defaults = {
+            "transport": "peer",
+            "endpoint": "",
+            "peer_vault_id": "",
+            "bucket": "",
+            "prefix": "aim-md",
+            "region": "auto",
+            "git_remote": "origin",
+            "git_branch": "main",
+            "encrypt_aimenc1": False,
+            "auto_sync_enabled": False,
+            "auto_sync_interval_sec": 120,
+            "device_id": self.device_id,
+        }
         if not self.config_path.is_file():
-            return {
-                "transport": "peer",
-                "endpoint": "",
-                "peer_vault_id": "",
-                "bucket": "",
-                "prefix": "aim-md",
-                "region": "auto",
-                "git_remote": "origin",
-                "git_branch": "main",
-                "encrypt_aimenc1": False,
-                "device_id": self.device_id,
-            }
+            return defaults
         try:
-            return json.loads(self.config_path.read_text(encoding="utf-8"))
+            loaded = json.loads(self.config_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                return {**defaults, **loaded}
+            return defaults
         except Exception:
-            return {"transport": "peer", "device_id": self.device_id, "encrypt_aimenc1": False}
+            return defaults
+
+    def apply_pairing_code(
+        self,
+        raw_code: str,
+        passphrase: str | None = None,
+        remember_secrets: bool = True,
+        auto_sync_enabled: bool = True,
+        auto_sync_interval_sec: int = 120,
+    ) -> dict[str, Any]:
+        parsed = parse_pairing_code(raw_code, validate_url_fn=validate_outbound_http_url)
+        existing_cfg = self.load_target_config()
+        saved_cfg = self.save_target_config({
+            **existing_cfg,
+            "transport": "peer",
+            "endpoint": parsed["endpoint"],
+            "peer_vault_id": parsed["peer_vault_id"],
+            "encrypt_aimenc1": parsed["encrypt_aimenc1"],
+            "auto_sync_enabled": bool(auto_sync_enabled),
+            "auto_sync_interval_sec": auto_sync_interval_sec,
+        })
+        if remember_secrets:
+            self.credentials.save_provided_secrets({
+                "peer_token": parsed["auth_token"],
+                "passphrase": passphrase,
+            })
+        return {
+            "config": saved_cfg,
+            "paired_vault_name": parsed["vault_name"],
+            "stored_secrets": self.credentials.presence_summary(),
+        }
 
     def _store_base_snapshot(self, content: str) -> str:
         raw = content.encode("utf-8")

@@ -111,9 +111,13 @@ echo "- [ ] Appended from stdin pipeline" | ./aim-md write "Projects/Roadmap.md"
 ./aim-md backlinks "Projects/Roadmap.md" --vault ~/Notes
 ./aim-md daily today --vault ~/Notes --append "- [ ] Captured from terminal"
 
-# Zero-Paywall Multi-Device Sync & AIMENC1 Encryption
+# Zero-Paywall Multi-Device Sync, 1-Click Device Pairing & AIMENC1 Encryption
 ./aim-md sync status --vault ~/Notes
-AIM_MD_PEER_TOKEN="shared-peer-secret" ./aim-md sync run --transport peer --endpoint "http://100.64.0.2:8765" --peer-vault-id "notes" --vault ~/Notes
+# Generate a 1-click `aimpair1:` pairing code (paste into Desktop/Web UI or `pair-join` on Device B)
+./aim-md sync pair-init --vault ~/Notes --endpoint "http://100.64.0.2:18765"
+./aim-md sync pair-join "aimpair1:..." --vault ~/Notes
+# Run sync using saved pairing/target profile + OS Keyring (or explicit flags)
+./aim-md sync run --vault ~/Notes
 AIM_MD_SYNC_PASSPHRASE="your-sovereign-passphrase" ./aim-md encrypt "Secret.md" "Secret.md.aimenc"
 AIM_MD_SYNC_PASSPHRASE="your-sovereign-passphrase" ./aim-md decrypt "Secret.md.aimenc" "Secret.decrypted.md"
 
@@ -139,8 +143,9 @@ All environment variables read across `backend/aim_md/` and `desktop/src-tauri/`
 | `AIM_MD_PORT` | Desktop (`daemon.rs`) | `8765` (fallback `18765`) | Preferred local TCP port probed/spawned by the Tauri v2 desktop wrapper. |
 | `AIM_MD_PYTHON` | Desktop (`daemon.rs`) | Auto-detected `.venv` / `python3` | Explicit Python interpreter path for `BundledResources` / `DevCheckout` Tauri launch modes. |
 | `AIM_MD_SIDECAR_BIN` | Desktop (`daemon.rs`) | `aim-md-daemon[.exe]` | Explicit path to a standalone frozen `aim-md-daemon` sidecar executable. |
-| `AIM_MD_PEER_TOKEN` | Peer Sync | Unset (peer endpoints closed) | Shared Bearer secret authenticating `/api/vaults/{id}/sync/peer/*` LAN/Tailscale delta sync (endpoints fail closed with `403` when unset). |
-| `AIM_MD_SYNC_PASSPHRASE` | Sync / Crypto CLI | Unset | Passphrase for `AIMENC1` (`PBKDF2-HMAC-SHA256` + `AES-256-GCM`) transport encryption and `aim-md encrypt`/`decrypt`. |
+| `AIM_MD_PEER_TOKEN` | Peer Sync | Generated `aimpair1:` or unset | Shared Bearer secret authenticating `/api/vaults/{id}/sync/peer/*` LAN/Tailscale sync (alongside UI/CLI-generated hashed `aimpair1:` tokens; fails closed with `403` when neither is active). |
+| `AIM_MD_SYNC_PASSPHRASE` | Sync / Crypto CLI | OS Keyring or unset | Passphrase for `AIMENC1` (`PBKDF2-HMAC-SHA256` + `AES-256-GCM`) transport encryption and `aim-md encrypt`/`decrypt`. |
+| `AIM_MD_KEYRING_BACKEND` | Sync Keyring Store | OS Native Keyring | Set to `memory` in isolated automated test runners so test credentials never touch the host OS Keyring. |
 | `AIM_MD_WEBDAV_USER` | WebDAV Sync | Unset | Basic-auth username for WebDAV sync targets (Nextcloud, OwnCloud, Synology). |
 | `AIM_MD_WEBDAV_PASS` | WebDAV Sync | Unset | Basic-auth app password for WebDAV sync targets. |
 | `AIM_MD_WEBDAV_TOKEN` | WebDAV Sync | Unset | Optional Bearer token for OAuth/token-authenticated WebDAV endpoints. |
