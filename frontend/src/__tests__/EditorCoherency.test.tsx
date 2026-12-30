@@ -129,7 +129,9 @@ describe("Issue #9 Regression Suite: Editor Dirty-Flush, Cross-Note Isolation, C
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId("codemirror-editor")).toBeInTheDocument();
+      const cm = screen.getByTestId("codemirror-editor").querySelector(".cm-content") as HTMLElement | null;
+      expect(cm).not.toBeNull();
+      expect(EditorView.findFromDOM(cm!)).not.toBeNull();
       expect(screen.getByText("NoteA.md")).toBeInTheDocument();
     });
 
@@ -281,7 +283,9 @@ describe("Issue #9 Regression Suite: Editor Dirty-Flush, Cross-Note Isolation, C
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId("codemirror-editor")).toBeInTheDocument();
+      const cm = screen.getByTestId("codemirror-editor").querySelector(".cm-content") as HTMLElement | null;
+      expect(cm).not.toBeNull();
+      expect(EditorView.findFromDOM(cm!)).not.toBeNull();
     });
 
     // Drop network and type Paragraph 1 -> enters OFFLINE QUEUED
@@ -405,7 +409,9 @@ describe("Issue #9 Regression Suite: Editor Dirty-Flush, Cross-Note Isolation, C
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId("codemirror-editor")).toBeInTheDocument();
+      const cm = screen.getByTestId("codemirror-editor").querySelector(".cm-content") as HTMLElement | null;
+      expect(cm).not.toBeNull();
+      expect(EditorView.findFromDOM(cm!)).not.toBeNull();
     });
 
     // (d) Trigger slow 750ms PUT -> must execute EXACTLY 1 PUT (zero self-inflicted duplicate 409!)
