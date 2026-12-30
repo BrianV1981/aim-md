@@ -1,8 +1,8 @@
 # A.I.M. MD (`aim-md`) — Engineering Handoff
 
-> **Updated:** 2026-12-30T05:00:00-05:00
+> **Updated:** 2026-12-30T05:39:00-05:00
 > **Updated by:** Antigravity (`fbdd15ff-0bf3-49fc-9490-699e37f43ce9`)
-> **Priority Mission:** Clean post-**Issue `#16`** standby on `main` (`v0.4.0` released, `16/16` GitHub Issues closed, `98/98` automated tests passing: `71` `pytest` + `22` `vitest` + `5` `cargo test`, multi-OS CI `5/5` green) — rebuild `aim-md-desktop.exe` once current desktop window closes or await Operator Brian's next directive
+> **Priority Mission:** Clean post-**Issue `#17`** standby on `main` (`17/17` GitHub Issues closed, `104/104` automated tests passing: `74` `pytest` + `25` `vitest` + `5` `cargo test`, `frontend/dist` & `aim-md-desktop.exe` freshly recompiled, multi-OS CI `5/5` green) — await Operator Brian's next directive or `v0.5.0` release tag command
 > **Operator:** Brian (`@BrianV1981`)
 
 ---
@@ -21,6 +21,7 @@
 | `fbdd15ff` | Shipped **Audit Remediation Wave 2 (`[4/11]`–`[8/11]`: Issues `#8`, `#9`, `#10`, `#11`, `#12` CLOSED on `origin/main`, `67/67` `pytest` + `13/13` `vitest` + `2/2` `cargo test` + multi-OS GitHub Actions CI green)**: `#8` (`be7b8a3`: per-target `repo_uuid` sync state stopping empty-remote local vault wipe, single-encoded S3 SigV4 `%20`/`%2B`, `AIMENC1` peer wire E2EE + tombstones + binary media/`.props` sync, fail-closed `git --encrypt`, SHA-256 blob integrity & `<=600k` PBKDF2 cap, `diff3` trailing-newline & CRLF preservation, `GitSyncTransport` read-only/UTF-8 `-z`); `#9` (`3648d4f`: single-flight per-note save queue with note/vault/side-channel dirty flush, cross-note delayed-PUT isolation, `ApiHttpError` `4xx`/`5xx` separation, continuous multi-paragraph offline IndexedDB updates preserving `baseEtag`/`baseContent`, `[activeVaultId]` WS backoff & CodeMirror cursor diff); `#10` (`9f4c911`: LanceDB deleted-note pruning & 32-chunk batched `OllamaEmbedder`, `QueryEngine` `HTTP 400`/bool/quote-safe DQL/`None`-last `SORT`, CommonMark fence rules across Indexer/Kanban/`toggle_task`, Kanban sub-bullet & CRLF preservation, portable `strftime`, URL-encoded 64 KB chunked `/media/raw` + `416`); `#11` (`5bfc6f7`: DOM-XSS-free `aim-publish.js` + strict CSP, `publish: true/false` opt-in & `.aim-publish-manifest.json` stale pruning, `/media/raw` SVG `sandbox` CSP + `nosniff`, Tauri v2 CSP, inline-code/URL-safe tokenization & `![[media]]` embed export); `#12` (`0542d88`: `SecretBroker` local Ollama vs `AIM_VAULT_LEASE` precedence, span-safe `suggest_wikilinks`/`apply_wikilinks`, token-scrubbed `fallback_reason`) | ✅ RESOLVED |
 | `fbdd15ff` | Shipped **Audit Remediation Wave 3 (`[9/11]`–`[11/11]`: Issues `#13`, `#14`, `#15` CLOSED) + `aim-auditor` Pass 2 Grade `A` Clearance + `MD-038` Polish (`02b6063`)**: `#13` (`5a03d28`: self-hosted `Inter` & `JetBrains Mono` `.woff2` subsets with `0` Google CDN pings, `sw.js` `v0.4.0` skipping `/media/raw` & `Range` + caching only HTTP `200` + `DELETE` eviction + network-first HTML, `MarkdownPreview` list/callout embeds & `![[Note]]` transclusion without bogus `<media>.md`, CodeMirror `visibleRanges` + YAML frontmatter metadata styling + touch/RO wikilink tap, `GraphView` bounded layout + `themeKey` repaint, delete/unmount confirmations, `SyncModal` secret scrubbing, exact `#tag` & Daily Note matching, isolated `MatrixPulseDispatchContext`); `#14` (`03cb985`: Tauri v2 embedded `frontendDist` init script + `stderr` ring-buffer diagnostic UI, `HTTP/1.0` `"service": "aim-md"` handshake, PyInstaller `build_sidecar.py` + bundled `backend/aim_md` resources, Win32 Job Object + `taskkill /F /T` & Unix `-pgid` child-tree teardown, `@tauri-apps/cli`, `beforeBuildCommand`, multi-res `icon.ico` + `icon.icns`); `#15` (`6edc1e8`: `aim-md write`, `aim-md vaults remove`, `--config`, all 21 `AIM_*` env vars & wire specs in `README.md`, converged `TOOLS.md` & `memory-wiki/`); verified **Pass 2 Grade `D+ → A`** via A-Mail (`thr_37c6cbefaac3`, `aim-auditor@87de32d`: `37/37` `MD-001`–`MD-037` closed, `93/93` tests + `5/5` multi-OS CI green, **`v0.4.0` tag hold CLEARED**) and resolved non-blocking LOW `MD-038` (`02b6063`: `69/69` `pytest` `0` warnings, `20/20` `vitest`, `4/4` `cargo test`) | ✅ RESOLVED |
 | `fbdd15ff` | Published GitHub Release **`v0.4.0`**, hardened Tauri v2 desktop launch on Windows 11 + WSL2 (`2a8d6a4`, `89b3dfa`, `e6b0f71`: `custom-protocol` embedded `frontendDist`, `TcpStream::connect_timeout` WSL2 port collision skip `:8765 → :18765`, `locate_repo_root` `backend/pyproject.toml` anchor, and multi-ancestor `.venv` lookup with hermetic CI test `5/5` `cargo test`), and shipped **Issue `#16` (`ae36faf` CLOSED)** — Effortless 1-Click E2EE Sync Pairing (`aimpair1:` + zero-dependency ISO/IEC 18004 SVG `QrCodeSvg.tsx`), OS Keyring secret persistence (`SyncCredentialStore` + `AIM_MD_KEYRING_BACKEND` test isolation, zero plaintext secrets on disk), SHA-256 hashed peer invite tokens (`PeerPairingStore`), background post-save & periodic Auto-Sync (`SYNC · AUTO`), `⚡ EASY PAIR` + `🛠️ POWER USER` dual-tab `SyncModal.tsx`, and CLI `aim-md sync pair-init|pair-join|pair-revoke|forget-keys` (`98/98` tests passing: `71` `pytest` + `22` `vitest` + `5` `cargo test`) | ✅ RESOLVED |
+| `fbdd15ff` | Shipped **Issue `#17` (`51de6fb` CLOSED)** & recompiled both `frontend/dist` and `aim-md-desktop.exe`: published **Competitor & Open-Source Comparison Matrix** (`README.md` + `memory-wiki/`), built **Native JSON Canvas 1.0 (`.canvas`) Visual Boards** (`canvas_engine.py` + `CanvasBoard.tsx` + `aim-md canvas` CLI + `vault_canvas_list|read|write` MCP + `.canvas` E2EE sync), built **Visual GFM Table Grid Editor, Sorter & Zero-`eval()` Spreadsheet Formulas** (`table_engine.py` + `InteractiveTableBlock.tsx` + `aim-md table` CLI supporting `=SUM`/`=AVG`/`=MIN`/`=MAX`/`=COUNT`/`=ROUND`/`=B1*C1`), and built **ISO-8601 Weekly (`YYYY-Www.md`) & Monthly (`YYYY-MM.md`) Periodic Notes & Idempotent Rollups** (`calendar_engine.py` + `CalendarWidget.tsx` `Wxx` week gutter + `REFRESH ROLLUP` + `aim-md periodic` CLI + `vault_periodic_rollup` MCP; `104/104` tests passing: `74` `pytest` + `25` `vitest` + `5` `cargo test`) | ✅ RESOLVED |
 
 ---
 
@@ -41,18 +42,17 @@
 
 ---
 
-## 2. YOUR MISSION: POST-`#16` STANDBY & OPTIONAL DESKTOP BINARY REFRESH
+## 2. YOUR MISSION: POST-`#17` STANDBY & OPTIONAL `v0.5.0` RELEASE CUT
 
-> **RELEASE & TEST STATUS:** Public GitHub Release **`v0.4.0`** is live, and **Issue `#16`** (`ae36faf`) + hermetic desktop CI test (`e6b0f71`) are merged to `origin/main` (`16/16` GitHub Issues `#1`–`#16` CLOSED, `98/98` automated tests green: `71/71` `pytest`, `22/22` `vitest`, `5/5` `cargo test`). Root `frontend/dist` has already been rebuilt with the new `⚡ EASY PAIR` + QR + OS Keyring Sync UI; `aim-md-desktop.exe` was actively running during rebuild and can be recompiled with `cargo build --release --manifest-path desktop\src-tauri\Cargo.toml` once the running window is closed so its embedded `frontendDist` picks up the new UI too.
+> **RELEASE & TEST STATUS:** Public GitHub Release **`v0.4.0`** is live, and post-`v0.4.0` moat expansions **Issue `#16`** (`ae36faf`, Easy Pair QR + OS Keyring + Auto-Sync) and **Issue `#17`** (`51de6fb`, Competitor Matrix + JSON `.canvas` Visual Boards + Visual GFM Table Formulas + Weekly/Monthly Periodic Rollups) are merged to `origin/main` (`17/17` GitHub Issues `#1`–`#17` CLOSED, `104/104` automated tests green: `74/74` `pytest`, `25/25` `vitest`, `5/5` `cargo test`). Both root `frontend/dist` and `desktop/src-tauri/target/release/aim-md-desktop.exe` have been freshly recompiled with all `#16` + `#17` features embedded.
 
 ### Execution Queue (Awaiting Operator Directive)
 
-#### 1️⃣ Recompile Embedded `aim-md-desktop.exe` Once Current Desktop Window Closes (Optional Quick Refresh)
-- **Context:** Root `frontend/dist` already contains the new `⚡ EASY PAIR` + `QrCodeSvg` + Auto-Sync UI (live immediately for any browser / `aim-md.ps1 serve` session). Because Tauri `custom-protocol` embeds `frontend/dist` into `aim-md-desktop.exe` at `cargo build --release` time and `aim-md-desktop.exe` was open while `#16` promoted, running `cargo build --release --manifest-path desktop\src-tauri\Cargo.toml` after closing the app refreshes the native `.exe` bundle in ~8s.
+#### 1️⃣ Cut `v0.5.0` Annotated Release Tag & Standalone Installer Bundle (When Commanded by Operator Brian)
+- **Context:** Confirm with Operator Brian before bumping `0.4.0 → 0.5.0` or pushing a new public release tag bundling `#16` (1-click QR E2EE pairing + OS Keyring + Auto-Sync) and `#17` (`.canvas` Visual Boards + GFM Table Formulas + Weekly/Monthly Periodic Rollups).
 
-#### 2️⃣ Future Roadmap Candidates (Only If Requested by Operator)
-- Cut `v0.4.1` / `v0.5.0` release tag bundling Issue `#16` (`⚡ EASY PAIR` QR + OS Keyring + Auto-Sync) and standalone PyInstaller + Tauri installers (`python desktop/scripts/build_sidecar.py` + `npx tauri build`).
-- Optional native Android / iOS Tauri v2 mobile target packaging (`tauri android init` / `tauri ios init`) or `.canvas` JSON viewer.
+#### 2️⃣ Optional Future Targets (Only If Requested by Operator)
+- Optional native Android / iOS Tauri v2 mobile target packaging (`tauri android init` / `tauri ios init`) atop the offline-capable PWA.
 
 ---
 
@@ -88,10 +88,10 @@
 - **Project Root:** `.` (`aim-md`, remote `https://github.com/BrianV1981/aim-md`)
 - **Constitution & CI Gate:** `.\AGENTS.md`, `.\.github\workflows\ci.yml`
 - **Local Gitignored J.O.S.H.U.A. Launcher:** `.\aim.ps1` / `.\aim.cmd` (local disk only — never `git add`)
-- **Backend Package (`aim_md`):** `.\backend\aim_md\` (`main.py`, `vault_fs.py`, `vault_registry.py`, `markdown_index.py`, `semantic_search.py`, `sync_pairing.py`, `sync_engine.py`, `sigv4.py`, `merge_engine.py`, `crypto_aimenc1.py`, `query_engine.py`, `kanban_engine.py`, `media_bridge.py`, `publish_engine.py`, `ai_assistant.py`, `mcp_server.py`, `cli.py`)
-- **Backend Pytest Suite (`71` tests, isolated via `conftest.py` `AIM_MD_KEYRING_BACKEND=memory`):** `.\backend\tests\`
-- **Frontend PWA (`22` Vitest tests across 4 suites + `QrCodeSvg.tsx` + self-hosted `.woff2` fonts):** `.\frontend\src\` (`App.tsx`, `api/client.ts`, `sync/offlineQueue.ts`, `components/`), `.\frontend\public\sw.js`, & `.\frontend\public\fonts\`
-- **Tauri v2 Desktop Wrapper (`5` Cargo tests + PyInstaller sidecar script):** `.\desktop\src-tauri\` (`src/daemon.rs`, `src/main.rs`, `tauri.conf.json`, `icons/`) & `.\desktop\scripts\build_sidecar.py`
+- **Backend Package (`aim_md`):** `.\backend\aim_md\` (`main.py`, `vault_fs.py`, `vault_registry.py`, `markdown_index.py`, `semantic_search.py`, `calendar_engine.py`, `canvas_engine.py`, `table_engine.py`, `sync_pairing.py`, `sync_engine.py`, `sigv4.py`, `merge_engine.py`, `crypto_aimenc1.py`, `query_engine.py`, `kanban_engine.py`, `media_bridge.py`, `publish_engine.py`, `ai_assistant.py`, `mcp_server.py`, `cli.py`)
+- **Backend Pytest Suite (`74` tests, isolated via `conftest.py` `AIM_MD_KEYRING_BACKEND=memory`):** `.\backend\tests\`
+- **Frontend PWA (`25` Vitest tests across 5 suites + `CanvasBoard.tsx` + `InteractiveTableBlock.tsx` + `QrCodeSvg.tsx` + self-hosted `.woff2` fonts):** `.\frontend\src\` (`App.tsx`, `api/client.ts`, `sync/offlineQueue.ts`, `components/`), `.\frontend\public\sw.js`, & `.\frontend\public\fonts\`
+- **Tauri v2 Desktop Wrapper (`5` Cargo tests + freshly compiled `aim-md-desktop.exe` + PyInstaller sidecar script):** `.\desktop\src-tauri\` (`src/daemon.rs`, `src/main.rs`, `tauri.conf.json`, `icons/`) & `.\desktop\scripts\build_sidecar.py`
 - **Memory Wiki:** `.\memory-wiki\index.md`, `.\memory-wiki\log.md`, `.\memory-wiki\pages\architecture_and_master_plan.md`, `.\memory-wiki\pages\obsidian_plugin_demand_matrix.md`
 
 ---
@@ -101,6 +101,7 @@
 - **Hardening Waves 1–3 (`#5`–`#15` + `MD-038`):** ✅ COMPLETE (`11/11` audit issues closed across `6c4b29d..02b6063`; `93/93` automated tests + `5/5` multi-OS GitHub Actions CI jobs green).
 - **Independent `aim-auditor` Pass 2 Delta Re-Audit & `v0.4.0` Release:** ✅ COMPLETE (**Grade `A`**, `38/38` `MD-001`–`MD-038` closed, GitHub Release `v0.4.0` published).
 - **Effortless E2EE Sync UX & Desktop WSL2 Coexistence (`#16`, `ae36faf` + `e6b0f71`):** ✅ COMPLETE (`1-click aimpair1:` + SVG QR pairing, OS Keyring persistence, background Auto-Sync, and power-user CLI/manual parity; `98/98` automated tests passing).
+- **Competitor Moat Matrix, Native JSON `.canvas` Boards, GFM Table Formulas & Weekly/Monthly Periodic Rollups (`#17`, `51de6fb`):** ✅ COMPLETE (all top Obsidian plugin-store demand clusters now native in core; `104/104` automated tests passing).
 
 ---
 
@@ -113,5 +114,5 @@
 ---
 
 ## 9. IMMEDIATE NEXT STEPS
-1. Run `.\aim.ps1 doctor`, `git status -sb`, `gh issue list --state open`, and `aim-mail inbox aim-md --state active` to confirm clean standby state (note: leave any untracked `memory-wiki/Daily Notes/` test notes untouched and unstaged).
-2. If Operator Brian closed `aim-md-desktop.exe` and wants the native `.exe` updated with the new `⚡ EASY PAIR` `frontend/dist`, run `cargo build --release --manifest-path desktop\src-tauri\Cargo.toml`; otherwise await the next directive.
+1. Run `.\aim.ps1 doctor`, `git status -sb`, `gh issue list --state open`, and `aim-mail inbox aim-md --state active` to confirm clean standby state (leave any untracked `memory-wiki/Daily Notes/` test notes untouched and unstaged).
+2. Await Operator Brian's walkthrough feedback or command to cut a `v0.5.0` release tag bundling Issues `#16` and `#17`.

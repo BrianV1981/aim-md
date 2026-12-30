@@ -1,6 +1,6 @@
 # A.I.M. MD (`aim-md`) — Architecture & Bulletproof Master Plan (`v0.1.0 → v0.4.0`)
 
-> **Created:** 2026-12-28 | **Status:** Blueprint Phases 1–4 (`#1`–`#4`), EGM + `aim-auditor` Hardening Waves 1–3 (`#5`–`#15` + `MD-038`, Pass 2 Grade **`A`**, `v0.4.0` Released), Tauri WSL2/Venv Hardening (`2a8d6a4`, `89b3dfa`, `e6b0f71`), and Effortless `aimpair1:` + QR + OS Keyring E2EE Sync (**Issue `#16`**, `ae36faf`) Shipped on `main`
+> **Created:** 2026-12-28 | **Status:** Blueprint Phases 1–4 (`#1`–`#4`), EGM + `aim-auditor` Hardening Waves 1–3 (`#5`–`#15` + `MD-038`, Pass 2 Grade **`A`**, `v0.4.0` Released), Tauri WSL2/Venv Hardening (`2a8d6a4`, `89b3dfa`, `e6b0f71`), Effortless `aimpair1:` + QR + OS Keyring E2EE Sync (**Issue `#16`**, `ae36faf`), and Native JSON `.canvas` Boards, GFM Visual Table Formulas & Weekly/Monthly Periodic Rollups (**Issue `#17`**, `51de6fb`) Shipped on `main`
 
 ---
 
@@ -37,7 +37,9 @@ aim-md/
 │   │   ├── vault_fs.py          # Containment-guarded atomic read/write + watchdog watcher
 │   │   ├── markdown_index.py    # Incremental YAML frontmatter, [[wikilinks]], #tags, - [ ] tasks, SQLite FTS5
 │   │   ├── semantic_search.py   # LanceDB hybrid vector + FTS search (nomic-embed-text)
-│   │   ├── calendar_engine.py   # YYYY-MM-DD.md daily notes + dynamic template expansion
+│   │   ├── calendar_engine.py   # Daily (YYYY-MM-DD), Weekly (YYYY-Www), Monthly (YYYY-MM) rollups & templates
+│   │   ├── canvas_engine.py     # Open JSON Canvas 1.0 (.canvas) containment, validation & ETag CRUD
+│   │   ├── table_engine.py      # Zero-eval() GFM table formatter, sorter & spreadsheet formula engine
 │   │   ├── query_engine.py      # Native Dataview replacement (YAML frontmatter & DQL queries)
 │   │   ├── kanban_engine.py     # Markdown Kanban board parser & atomic card mutations
 │   │   ├── media_bridge.py      # Native aim-recorder v2.1 (.m4a/.ogg/.flac + bookmarks/photos) & MMS viewer
@@ -127,3 +129,7 @@ Following Phase 4 (`c416675`), a 4-slice isolated Elephant-Goldfish Model (`egm`
   1. **Zero-Plaintext OS Keyring Broker (`sync_pairing.py::SyncCredentialStore`):** Persists `passphrase`, `peer_token`, `webdav_*`, and `s3_*` exclusively in the OS Keyring (Windows Credential Manager DPAPI, Linux SecretService/KWallet, macOS Keychain; `AIM_MD_KEYRING_BACKEND=memory` in `backend/tests/conftest.py`), exposing boolean-only `presence_summary()` flags over HTTP while keeping RAM-only session mode (`remember_secrets=false`), 1-click `FORGET SAVED KEYS`, and `AIM_MD_*` env overrides for power users.
   2. **1-Click `aimpair1:` Invites & Zero-Dependency SVG QR (`PeerPairingStore` + `QrCodeSvg.tsx`):** Generates 256-bit `secrets.token_urlsafe(32)` tokens storing only their SHA-256 hex digest in `.aim-md/sync/peer_pairing.json` (`hmac.compare_digest` verification, instant 1-click revocation), auto-discovers Tailscale (`100.64.0.0/10`) and LAN IPs, renders an inline air-gapped ISO/IEC 18004 SVG QR code, and enforces strict two-factor separation (the user's `AIMENC1` AES-256-GCM passphrase is never embedded inside the QR/invite code).
   3. **Hands-Free Background Auto-Sync & CLI Parity (`App.tsx`, `SyncModal.tsx`, `cli.py`):** Runs debounced 5s post-save and configurable periodic (`30s`–`3600s`) `POST /sync/run` `{}` passes with a topbar `SYNC · AUTO` indicator, alongside headless `aim-md sync pair-init`, `pair-join`, `pair-revoke`, `forget-keys`, and saved-profile `aim-md sync run`.
+- **Full Moat Completion — JSON `.canvas` Boards, Visual GFM Table Formulas & Weekly/Monthly Periodic Rollups (**Issue `#17`**, `51de6fb`, `74/74` `pytest` + `25/25` `vitest` + `5/5` `cargo test`):**
+  1. **Native JSON Canvas 1.0 (`.canvas`) Visual Boards (`canvas_engine.py` + `CanvasBoard.tsx` + `aim-md canvas` + `vault_canvas_*` MCP):** Full `jsoncanvas.org` v1.0 schema (`text`, `file`, `link`, `group` nodes + directed labeled Bezier `edges` + 6 canonical colors), strict `.canvas` containment, `http/https/mailto` URL & vault-relative `file` validation, SHA-256 ETag `409` concurrency, live note excerpts, `![[Board.canvas]]` embed cards, and automatic `.canvas` inclusion in `ALLOWED_SYNC_ATTACHMENT_EXTENSIONS` for multi-device E2EE sync.
+  2. **Visual GFM Table Grid Editor, Column Sorter & Zero-`eval()` Spreadsheet Formulas (`table_engine.py` + `InteractiveTableBlock.tsx` + `aim-md table`):** Escaped-pipe (`\|`) and CommonMark-fence-aware GFM parser, pipe padding aligner, smart numeric/currency/percentage/text column sorting, and recursive-descent formula evaluator (`=SUM`, `=AVG`, `=MIN`, `=MAX`, `=COUNT`, `=ROUND`, and `+ - * /` cell arithmetic with `#CYCLE!` and `#DIV/0!` guards) persisted cleanly as `<!-- =FORMULA --> value`.
+  3. **ISO-8601 Weekly (`YYYY-Www.md`) & Monthly (`YYYY-MM.md`) Periodic Notes & Idempotent Rollups (`calendar_engine.py` + `CalendarWidget.tsx` + `aim-md periodic` + `vault_periodic_rollup` MCP):** Aggregates Daily Note `[[wikilinks]]`, carry-forward open tasks, completed wins, completion percentages, and top `#tags` inside idempotent `<!-- aim-rollup:start/end -->` markers so 1-click **`REFRESH ROLLUP`** updates telemetry in-place without touching human reflections.
