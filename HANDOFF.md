@@ -1,8 +1,8 @@
 # A.I.M. MD (`aim-md`) — Engineering Handoff
 
-> **Updated:** 2026-12-30T00:28:00-05:00
+> **Updated:** 2026-12-30T03:40:00-05:00
 > **Updated by:** Antigravity (`fbdd15ff-0bf3-49fc-9490-699e37f43ce9`)
-> **Priority Mission:** Execute **Audit Remediation Wave 3 (`[9/11]`–`[11/11]`: Issues `#13`, `#14`, `#15`)** via strict GitOps worktrees, dispatch **`aim-auditor` Pass 2 Delta Re-Audit** over A-Mail to clear `v0.4.0` tag hold, and execute final **`/aim-handoff`**
+> **Priority Mission:** Release-ready **`v0.4.0` (`aim-auditor` Pass 2 Grade `A`, `38/38` `MD-001`–`MD-038` closed, `15/15` GitHub Issues closed, multi-OS CI `5/5` green)** — cut annotated `v0.4.0` release tag / GitHub Release on Operator Brian's command or stand by for next roadmap directive
 > **Operator:** Brian (`@BrianV1981`)
 
 ---
@@ -19,6 +19,7 @@
 | `fbdd15ff` | Executed 4-slice isolated Elephant-Goldfish Model (`egm`) audit (`74` raw findings → `36` consolidated items) and validated via A-Mail with `aim-auditor` (`thr_4006f7c6d4ea`: `36/36` confirmed, `0` false positives, added `MD-037` public-repo hygiene = `37` findings `MD-001`–`MD-037`, Pass 1 Grade `D+`, holding `v0.4.0` tag, opened dependency-ordered GitHub Issues `#5`–`#15` `[1/11]`–`[11/11]`) | ✅ RESOLVED |
 | `fbdd15ff` | Shipped **Audit Remediation Wave 1 (`[1/11]`–`[3/11]`: Issues `#5`, `#6`, `#7` CLOSED on `origin/main`, `53/53` `pytest` + `10/10` `vitest` + `2/2` `cargo test` + multi-OS GitHub Actions CI green)**: `#5` (`7cc5e4b`, `26ebea0`: `backend/app/` → `backend/aim_md/`, `backend/README.md` PEP 517 wheel install, synced `requirements.txt`, `.venv` launchers, untracked local exoskeleton files, Ubuntu+Windows `.github/workflows/ci.yml`); `#6` (`6781782`: per-daemon Bearer auth across `/api/*` & `/ws/*` with loopback SPA bootstrap, strict loopback/Tauri CORS & `Origin` guards, fail-closed `AIM_MD_PEER_TOKEN`, `validate_outbound_http_url` SSRF + `allow_redirects=False`, `PublishEngine` output containment); `#7` (`67b6f56`: `VaultFS` `.md`/`.obsidian`/ADS/reserved-stem containment, thread + OS advisory file locks, read-only external cache relocation to `~/.aim/cache/aim-md/<sha256>`, non-mutating `--vault` resolution, global `--read-only` MCP/daemon enforcement, `DELETE` `If-Match` & Watchdog directory move/delete sync) | ✅ RESOLVED |
 | `fbdd15ff` | Shipped **Audit Remediation Wave 2 (`[4/11]`–`[8/11]`: Issues `#8`, `#9`, `#10`, `#11`, `#12` CLOSED on `origin/main`, `67/67` `pytest` + `13/13` `vitest` + `2/2` `cargo test` + multi-OS GitHub Actions CI green)**: `#8` (`be7b8a3`: per-target `repo_uuid` sync state stopping empty-remote local vault wipe, single-encoded S3 SigV4 `%20`/`%2B`, `AIMENC1` peer wire E2EE + tombstones + binary media/`.props` sync, fail-closed `git --encrypt`, SHA-256 blob integrity & `<=600k` PBKDF2 cap, `diff3` trailing-newline & CRLF preservation, `GitSyncTransport` read-only/UTF-8 `-z`); `#9` (`3648d4f`: single-flight per-note save queue with note/vault/side-channel dirty flush, cross-note delayed-PUT isolation, `ApiHttpError` `4xx`/`5xx` separation, continuous multi-paragraph offline IndexedDB updates preserving `baseEtag`/`baseContent`, `[activeVaultId]` WS backoff & CodeMirror cursor diff); `#10` (`9f4c911`: LanceDB deleted-note pruning & 32-chunk batched `OllamaEmbedder`, `QueryEngine` `HTTP 400`/bool/quote-safe DQL/`None`-last `SORT`, CommonMark fence rules across Indexer/Kanban/`toggle_task`, Kanban sub-bullet & CRLF preservation, portable `strftime`, URL-encoded 64 KB chunked `/media/raw` + `416`); `#11` (`5bfc6f7`: DOM-XSS-free `aim-publish.js` + strict CSP, `publish: true/false` opt-in & `.aim-publish-manifest.json` stale pruning, `/media/raw` SVG `sandbox` CSP + `nosniff`, Tauri v2 CSP, inline-code/URL-safe tokenization & `![[media]]` embed export); `#12` (`0542d88`: `SecretBroker` local Ollama vs `AIM_VAULT_LEASE` precedence, span-safe `suggest_wikilinks`/`apply_wikilinks`, token-scrubbed `fallback_reason`) | ✅ RESOLVED |
+| `fbdd15ff` | Shipped **Audit Remediation Wave 3 (`[9/11]`–`[11/11]`: Issues `#13`, `#14`, `#15` CLOSED) + `aim-auditor` Pass 2 Grade `A` Clearance + `MD-038` Polish (`02b6063`)**: `#13` (`5a03d28`: self-hosted `Inter` & `JetBrains Mono` `.woff2` subsets with `0` Google CDN pings, `sw.js` `v0.4.0` skipping `/media/raw` & `Range` + caching only HTTP `200` + `DELETE` eviction + network-first HTML, `MarkdownPreview` list/callout embeds & `![[Note]]` transclusion without bogus `<media>.md`, CodeMirror `visibleRanges` + YAML frontmatter metadata styling + touch/RO wikilink tap, `GraphView` bounded layout + `themeKey` repaint, delete/unmount confirmations, `SyncModal` secret scrubbing, exact `#tag` & Daily Note matching, isolated `MatrixPulseDispatchContext`); `#14` (`03cb985`: Tauri v2 embedded `frontendDist` init script + `stderr` ring-buffer diagnostic UI, `HTTP/1.0` `"service": "aim-md"` handshake, PyInstaller `build_sidecar.py` + bundled `backend/aim_md` resources, Win32 Job Object + `taskkill /F /T` & Unix `-pgid` child-tree teardown, `@tauri-apps/cli`, `beforeBuildCommand`, multi-res `icon.ico` + `icon.icns`); `#15` (`6edc1e8`: `aim-md write`, `aim-md vaults remove`, `--config`, all 21 `AIM_*` env vars & wire specs in `README.md`, converged `TOOLS.md` & `memory-wiki/`); verified **Pass 2 Grade `D+ → A`** via A-Mail (`thr_37c6cbefaac3`, `aim-auditor@87de32d`: `37/37` `MD-001`–`MD-037` closed, `93/93` tests + `5/5` multi-OS CI green, **`v0.4.0` tag hold CLEARED**) and resolved non-blocking LOW `MD-038` (`02b6063`: `69/69` `pytest` `0` warnings, `20/20` `vitest`, `4/4` `cargo test`) | ✅ RESOLVED |
 
 ---
 
@@ -39,26 +40,19 @@
 
 ---
 
-## 2. YOUR MISSION: EGM + `aim-auditor` REMEDIATION WAVE 3 (`#13 → #15` + PASS 2 RE-AUDIT)
+## 2. YOUR MISSION: `v0.4.0` RELEASE TAG CUT & POST-`v0.4.0` STANDBY (GRADE `A` VERIFIED)
 
-> **MANDATORY OPERATOR RULE:** Execute a full **`/aim-handoff`** (`memory-wiki/` delta + `.\aim.ps1 index` + surgical `0–9` `HANDOFF.md` update + `.\aim.ps1 agy-blackbox` + direct push to `origin/main`) **after EVERY remediation phase** (after completing Wave 3 `#13`–`#15` and `aim-auditor` Pass 2 Delta Re-Audit). Hold the `v0.4.0` git tag until `aim-auditor` Pass 2 clears all `MD-001`–`MD-037` items.
+> **AUDIT STATUS (`aim-auditor` Pass 2, `thr_37c6cbefaac3`):** **Grade `A` (`D+ → A`) — `v0.4.0` RELEASE TAG HOLD IS CLEARED.** All `15/15` GitHub Issues (`#1`–`#15`), all `37/37` Pass 1 findings (`MD-001`–`MD-037`), and non-blocking Pass 2 polish `MD-038` (`02b6063`) are closed on `origin/main` with `93/93` automated tests (`69/69` `pytest` with `0` warnings, `20/20` `vitest`, `4/4` `cargo test`) and `5/5` multi-OS GitHub Actions CI jobs green.
 
-### Execution Queue (Strict Dependency Order — Final 3 Issues `[9/11]`–`[11/11]`)
+### Execution Queue (Awaiting Operator Directive)
 
-#### 1️⃣ Wave 3 (`[9/11]`–`[11/11]`) — Service Worker/Fonts/PWA UX, Tauri v2 Sidecar & CLI/Docs + Pass 2 Re-Audit (PRIORITY MISSION)
-1. **Issue `#13` (`[9/11]`, `.\aim.ps1 fix 13`) — Service Worker HTTP `206`/Error Guard, Self-Hosted Fonts (`0` Google CDN) & Preview/CodeMirror/Graph Polish (`MD-023`, `MD-024`, `MD-026`, `MD-033`, `MD-034`):**
-   - **Problem:** `frontend/public/sw.js` caches HTTP `206 Partial Content` and `4xx`/`5xx` responses (throwing `TypeError` in `cache.put` on `206` audio range streams and poisoning offline cache); `frontend/index.html` loads Google Fonts CDN (`fonts.googleapis.com` / `fonts.gstatic.com`, violating zero-telemetry/air-gapped offline operation); `MarkdownPreview.tsx`, `CodeMirrorEditor.tsx`, and `GraphView.tsx` need UX/accessibility/HiDPI polish (`gh issue view 13` for exact checklist).
-   - **Key files:** `frontend/public/sw.js`, `frontend/index.html`, `frontend/src/styles.css`, `frontend/src/components/MarkdownPreview.tsx`, `frontend/src/components/CodeMirrorEditor.tsx`, `frontend/src/components/GraphView.tsx`.
-2. **Issue `#14` (`[10/11]`, `.\aim.ps1 fix 14`) — Tauri v2 Bundled Backend Sidecar, Embedded `frontendDist` Boot, Windows Job-Object Teardown & Multi-OS Bundle Config (`MD-011`, `MD-030`):**
-   - **Problem:** `desktop/src-tauri/` currently expects a dev checkout Python script and redirects the WebView away from `frontendDist` via `window.location.replace`, lacks Windows Job-Object child process tree cleanup on crash/exit, and needs complete multi-OS bundle/icon config (`gh issue view 14` for exact checklist).
-   - **Key files:** `desktop/src-tauri/src/daemon.rs`, `desktop/src-tauri/src/lib.rs`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `frontend/src/api/client.ts`.
-3. **Issue `#15` (`[11/11]`, `.\aim.ps1 fix 15`) — `aim-md write` & `aim-md vaults remove` CLI Parity, All `14` `AIM_*` Env & Wire-Spec Docs, & Wiki/Handoff Convergence (`MD-027`, `MD-035`):**
-   - **Problem:** `AGENTS.md` §1b.5 mandates full CLI parity for creating/appending notes and managing vaults (`aim-md write`, `aim-md vaults remove` missing in `cli.py`); `README.md` needs complete documentation of all `14` `AIM_*` environment variables, daemon Bearer auth, `publish: true` opt-in, and `AIMENC1` wire spec (`gh issue view 15` for exact checklist).
-   - **Key files:** `backend/aim_md/cli.py`, `README.md`, `backend/README.md`, `backend/tests/test_api_and_cli.py`.
-4. **Independent `aim-auditor` Pass 2 Delta Re-Audit & Final `/aim-handoff`:**
-   - Verify all 5 multi-OS GitHub Actions CI jobs pass on `origin/main` with `0` open issues (`#1`–`#15` all `CLOSED`).
-   - Dispatch `aim-auditor` via A-Mail (`--from aim-md --reply-to aim-md --operator-approved --wake`) requesting **Pass 2 Delta Re-Audit** of `AUDIT_AIM_MD.md` across `MD-001`–`MD-037` and clearance to cut the `v0.4.0` release tag.
-   - Execute the mandatory Wave 3 **`/aim-handoff`**.
+#### 1️⃣ Cut Annotated `v0.4.0` Release Tag & GitHub Release (When Commanded by Operator Brian)
+- **Action:** Confirm with Operator Brian before pushing a public git tag or GitHub Release (`git tag -a v0.4.0 -m "A.I.M. MD v0.4.0 — Sovereign Markdown, Calendar & AI-Native Knowledge OS"` → `git push origin v0.4.0` → `gh release create v0.4.0 --title "A.I.M. MD v0.4.0" --generate-notes`).
+- **Optional Installer Artifacts:** Run `python desktop/scripts/build_sidecar.py` and `npx tauri build` inside `desktop/` to attach native desktop bundles alongside the Python wheel (`python -m build backend`).
+
+#### 2️⃣ Future Post-`v0.4.0` Candidate Enhancements (Only If Requested by Operator)
+- Optional native Android / iOS Tauri v2 mobile target packaging (`tauri android init` / `tauri ios init`) atop the offline-capable PWA.
+- Optional Canvas / Excalidraw-compatible `.canvas` JSON viewer (intentionally deferred out of `v0.1.0–v0.4.0` per `memory-wiki/pages/obsidian_plugin_demand_matrix.md`).
 
 ---
 
@@ -95,17 +89,18 @@
 - **Constitution & CI Gate:** `.\AGENTS.md`, `.\.github\workflows\ci.yml`
 - **Local Gitignored J.O.S.H.U.A. Launcher:** `.\aim.ps1` / `.\aim.cmd` (local disk only — never `git add`)
 - **Backend Package (`aim_md`):** `.\backend\aim_md\` (`main.py`, `vault_fs.py`, `vault_registry.py`, `markdown_index.py`, `semantic_search.py`, `sync_engine.py`, `sigv4.py`, `merge_engine.py`, `crypto_aimenc1.py`, `query_engine.py`, `kanban_engine.py`, `media_bridge.py`, `publish_engine.py`, `ai_assistant.py`, `mcp_server.py`, `cli.py`)
-- **Backend Pytest Suite (`67` tests):** `.\backend\tests\`
-- **Frontend PWA (`13` Vitest tests across 2 suites):** `.\frontend\src\` (`App.tsx`, `api/client.ts`, `sync/offlineQueue.ts`, `components/`) & `.\frontend\public\sw.js`
-- **Tauri v2 Desktop Wrapper (`2` Cargo tests):** `.\desktop\src-tauri\` (`src/daemon.rs`, `src/lib.rs`, `tauri.conf.json`)
+- **Backend Pytest Suite (`69` tests, `0` warnings):** `.\backend\tests\`
+- **Frontend PWA (`20` Vitest tests across 3 suites + self-hosted `.woff2` fonts):** `.\frontend\src\` (`App.tsx`, `api/client.ts`, `sync/offlineQueue.ts`, `components/`), `.\frontend\public\sw.js`, & `.\frontend\public\fonts\`
+- **Tauri v2 Desktop Wrapper (`4` Cargo tests + PyInstaller sidecar script):** `.\desktop\src-tauri\` (`src/daemon.rs`, `src/main.rs`, `tauri.conf.json`, `icons/`) & `.\desktop\scripts\build_sidecar.py`
 - **Memory Wiki:** `.\memory-wiki\index.md`, `.\memory-wiki\log.md`, `.\memory-wiki\pages\architecture_and_master_plan.md`, `.\memory-wiki\pages\obsidian_plugin_demand_matrix.md`
 
 ---
 
 ## 7. THE FULL PICTURE / WHAT COMES AFTER
-- **Wave 1 (`#5`–`#7`):** ✅ COMPLETE (`3/11` issues closed; foundation, multi-OS CI, daemon auth/CORS/SSRF, and storage containment/locks/read-only cache hardened).
-- **Wave 2 (`#8`–`#12`):** ✅ COMPLETE (`5/11` issues closed; Sync/SigV4/E2EE/`diff3`, Editor/OfflineQueue, LanceDB/Query/Kanban/Media, Static Publisher XSS/`publish: true`/CSP, and AI `SecretBroker`/`apply_wikilinks` hardened).
-- **Wave 3 (`#13`–`#15`):** ⏳ NEXT & FINAL (`3/11` issues: Service Worker/Self-Hosted Fonts/PWA UX → Tauri v2 Bundled Sidecar/Job-Object/Icons → `aim-md write` CLI & `14` `AIM_*` Env Docs) → **Dispatch `aim-auditor` via A-Mail for Pass 2 Delta Re-Audit** → **Cut `v0.4.0` Release Tag** → **Final `/aim-handoff`**.
+- **Blueprint Phases 1–4 (`#1`–`#4`):** ✅ COMPLETE (`v0.1.0 → v0.4.0` core stack shipped).
+- **Hardening Waves 1–3 (`#5`–`#15` + `MD-038`):** ✅ COMPLETE (`11/11` audit issues closed across `6c4b29d..02b6063`; `93/93` automated tests + `5/5` multi-OS GitHub Actions CI jobs green).
+- **Independent `aim-auditor` Pass 2 Delta Re-Audit:** ✅ COMPLETE (**Grade `A`**, upgraded from `D+`; `37/37` Pass 1 findings `MD-001`–`MD-037` verified closed + `MD-038` resolved; **`v0.4.0` release tag hold CLEARED**).
+- **Next Milestone:** Cut annotated `v0.4.0` release tag & GitHub Release when instructed by Operator Brian.
 
 ---
 
@@ -118,6 +113,5 @@
 ---
 
 ## 9. IMMEDIATE NEXT STEPS
-1. Run `.\aim.ps1 doctor`, `git status -sb`, `aim-mail inbox aim-md --state active`, and `gh issue view 13` / `14` / `15`.
-2. Spawn `.\aim.ps1 fix 13` and execute **Wave 3 (`[9/11]`–`[11/11]`: Issues `#13`, `#14`, `#15`)** in order (`sw.js` `206`/error guard & self-hosted fonts → Tauri v2 sidecar/IPC/Windows Job Object/icons → `aim-md write` & `vaults remove` CLI + `14` `AIM_*` env docs).
-3. Verify all 5 GitHub Actions CI jobs pass on `origin/main`, dispatch `aim-auditor` via A-Mail for **Pass 2 Delta Re-Audit**, and execute the final Wave 3 **`/aim-handoff`**.
+1. Run `.\aim.ps1 doctor`, `git status -sb`, `gh issue list --state open`, and `aim-mail inbox aim-md --state active` to confirm clean standby state.
+2. Ask Operator Brian whether to cut and push the annotated **`v0.4.0`** release tag and GitHub Release (`gh release create v0.4.0`) now that `aim-auditor` Pass 2 Grade `A` has cleared the release hold, or await the next roadmap directive.
