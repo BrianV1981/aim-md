@@ -1,6 +1,6 @@
 # A.I.M. MD (`aim-md`) — Architecture & Bulletproof Master Plan (`v0.1.0 → v0.4.0`)
 
-> **Created:** 2026-12-28 | **Status:** All 4 Blueprint Phases (`v0.1.0` → `v0.4.0`) Shipped on `main` (`https://github.com/BrianV1981/aim-md`)
+> **Created:** 2026-12-28 | **Status:** Blueprint Phases 1–4 Shipped (`#1`–`#4`); EGM + `aim-auditor` Hardening Wave 1 (`#5`–`#7`) Shipped on `main` (`#8`–`#15` Queued Before `v0.4.0` Tag)
 
 ---
 
@@ -92,3 +92,18 @@ aim-md/
 - **Stdio MCP Server (`mcp_server.py` + `aim-md-mcp` / `aim-md-mcp.ps1` / `aim-md-mcp.cmd` + `aim-md mcp`):** FastMCP stdio JSON-RPC 2.0 server exposing 8 containment-guarded tools (`vault_list`, `vault_search`, `vault_read`, `vault_write`, `vault_daily_append`, `vault_query`, `vault_query_tasks`, `vault_backlinks`) with ETag optimistic concurrency and `--read-only` enforcement across Antigravity, Claude Code, Codex, OpenCode, Grok, and DSH.
 - **Zero-Trust AI Vault Assistant (`ai_assistant.py` + `AiAssistantTab.tsx`):** `SecretBroker` resolves `AIM_VAULT_LEASE` (`AIM_VAULT_PROXY_URL`), ephemeral per-request headers, zero-auth local Ollama (`127.0.0.1:11434`), or OS Keyring (`aim-system` / `aim-md`) with **zero plaintext `.env` reads**. Provides note summarization, `- [ ]` action-item extraction, orphan `[[wikilink]]` suggestion & ETag-guarded write-back, and grounded multi-note RAG Q&A with deterministic air-gapped extractive fallback.
 - **Free 6-Theme Static Site Publisher (`publish_engine.py` + `PublishModal.tsx` + `aim-md publish`):** Replaces `$8/mo` Obsidian Publish with standalone XSS-escaped static HTML export supporting all 6 canonical `aim-grammar` themes, client-side `search-index.json` instant search, `graph.json`, published-only backlinks, `publish: true` opt-in filtering, and active-vault root safety guards.
+
+---
+
+## 5. Post-Blueprint EGM & `aim-auditor` Hardening Wave (`Issues #5–#15`)
+
+Following Phase 4 (`c416675`), a 4-slice isolated Elephant-Goldfish Model (`egm`) review + independent `aim-auditor` Pass 1 validation (`MD-001`–`MD-037`, `0` false positives) established 11 dependency-ordered hardening issues (`#5`–`#15`) required before cutting the `v0.4.0` release tag:
+
+- **Wave 1 — Foundation, Daemon Security & Storage Concurrency (`[1/11]`–`[3/11]` — ✅ SHIPPED on `main`):**
+  1. **Issue `#5` (`7cc5e4b`, `26ebea0`):** Renamed `backend/app/` → `backend/aim_md/`, added `backend/README.md` for PEP 517 wheel builds (`pip install ./backend`), synced `backend/requirements.txt`, added `.venv` launcher resolution, untracked local J.O.S.H.U.A. exoskeleton files, and enabled multi-OS GitHub Actions CI (`.github/workflows/ci.yml` on Ubuntu + Windows).
+  2. **Issue `#6` (`6781782`):** Enforced per-daemon cryptographic Bearer auth (`AIM_MD_API_TOKEN` or 256-bit random token, mandatory `>=16` chars on non-loopback `--host`) across HTTP `/api/*` and WebSocket `/ws/vaults/*` with loopback SPA bootstrap (`<meta name="aim-md-token">` + `HttpOnly; SameSite=Strict` cookie), strict loopback/Tauri CORS & `Origin` policy, fail-closed `/sync/peer/*` (`AIM_MD_PEER_TOKEN`), `validate_outbound_http_url` SSRF + `allow_redirects=False` guards, and `PublishEngine` output directory containment.
+  3. **Issue `#7` (`67b6f56`):** Hardened `VaultFS` against `.obsidian`/`.trash`, non-`.md`/`.markdown` note CRUD, NTFS ADS `:`, trailing dots/spaces, and Windows reserved device stems; added re-entrant thread + OS file locks (`msvcrt.locking` / `fcntl.flock`) across `VaultFS`, `KanbanEngine`, `toggle_task`, `VaultRegistry` (`st_mtime_ns` auto-reload), and atomic `SyncEngine` state writes; relocated SQLite/LanceDB caches to `AIM_MD_CACHE_DIR` / `~/.aim/cache/aim-md/<sha256_20>` for read-only or OS `0555` mounts without mutating `aim-md.yaml`; enforced process-wide `--read-only` in `aim-md-mcp` and `aim-md serve`; and added `DELETE` `If-Match` + Watchdog directory move/delete sync (`53/53` `pytest` passing).
+- **Wave 2 — Sync/Crypto/`diff3`, Editor Offline Queue, Data Plane & AppSec (`[4/11]`–`[8/11]` — ⏳ QUEUED NEXT):**
+  - Issues `#8` (empty-remote local wipe guard, S3 SigV4 `%2520` fix, fail-closed peer E2EE, tombstones/`diff3`/media/Git sync), `#9` (editor note-switch dirty flush, cross-note save guard & continuous IndexedDB offline persistence), `#10` (LanceDB deleted-note pruning, `QueryEngine` 400/sort fixes, Kanban/Indexer fence nesting, Windows `strftime` & chunked HTTP `206` media), `#11` (static publisher DOM XSS, `publish: true/false` opt-in & SVG/Tauri CSP), and `#12` (`SecretBroker` local Ollama precedence & span-safe `apply_wikilinks`).
+- **Wave 3 — Service Worker/Fonts/PWA UX, Tauri v2 Sidecar & CLI/Docs + Pass 2 Re-Audit (`[9/11]`–`[11/11]` — ⏳ QUEUED):**
+  - Issues `#13` (`sw.js` HTTP `206`/error guard, self-hosted fonts with zero Google CDN, Preview/CodeMirror/Graph polish), `#14` (Tauri v2 bundled daemon sidecar, embedded `frontendDist` boot, Windows Job-Object teardown & multi-OS icons), and `#15` (`aim-md write` / `vaults remove` CLI parity, all `14` `AIM_*` env & wire-spec docs, wiki/handoff convergence, and `aim-auditor` Pass 2 delta re-audit).
