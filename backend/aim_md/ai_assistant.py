@@ -15,7 +15,7 @@ import requests
 from aim_md.markdown_index import FRONTMATTER_RE, MarkdownIndex
 from aim_md.semantic_search import SemanticSearchEngine
 from aim_md.sync_engine import validate_outbound_http_url
-from aim_md.vault_fs import VaultFS
+from aim_md.vault_fs import VaultFS, atomic_write_bytes
 
 KEYRING_KEY_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 
@@ -102,7 +102,7 @@ class AiVaultAssistant:
         self.semantic = semantic_search
         self._custom_llm_fn = llm_fn
         self.broker = secret_broker or SecretBroker()
-        self.config_path = self.fs.root / ".aim-md" / "ai_config.json"
+        self.config_path = self.index.meta_dir / "ai_config.json"
 
     def load_config(self) -> dict[str, Any]:
         default_cfg = {
@@ -135,8 +135,8 @@ class AiVaultAssistant:
             "model": str(cfg.get("model") or current["model"]),
             "keyring_key": raw_kr,
         }
-        self.config_path.parent.mkdir(parents=True, exist_ok=True)
-        self.config_path.write_text(json.dumps(safe, indent=2), encoding="utf-8")
+        self.fs._ensure_writable()
+        atomic_write_bytes(self.config_path, json.dumps(safe, indent=2).encode("utf-8"))
         return safe
 
     def _invoke_llm(

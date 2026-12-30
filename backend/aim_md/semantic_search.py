@@ -83,9 +83,13 @@ class SemanticSearchEngine:
         vault_root: Path | str,
         markdown_index: MarkdownIndex,
         embed_fn: EmbedFn | None = None,
+        read_only: bool = False,
+        meta_dir: Path | None = None,
     ) -> None:
         self.root = Path(os.path.realpath(str(Path(vault_root).expanduser())))
-        self.lance_dir = self.root / ".aim-md" / "lance"
+        self.read_only = read_only or getattr(markdown_index, "read_only", False)
+        base_meta = Path(meta_dir) if meta_dir is not None else markdown_index.meta_dir
+        self.lance_dir = base_meta / "lance"
         self.index = markdown_index
         self.embed_fn: EmbedFn = embed_fn or OllamaEmbedder()
 

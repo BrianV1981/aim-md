@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import hmac
 import html
+import logging
 import os
 import re
 import secrets
+import threading
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
@@ -48,6 +51,7 @@ from aim_md.vault_registry import VaultConfig, VaultRegistry
 
 
 TASK_TOGGLE_RE = re.compile(r"^([ \t]*[-*+][ \t]+\[)([ xX/\-])(\].*)$")
+logger = logging.getLogger("aim_md.daemon")
 
 
 class RegisterVaultRequest(BaseModel):
@@ -195,7 +199,7 @@ class VaultRuntime:
     def __init__(self, config: VaultConfig, loop: asyncio.AbstractEventLoop | None, embed_fn: EmbedFn | None = None) -> None:
         self.config = config
         self.fs = VaultFS(config.path, read_only=config.read_only)
-        self.index = MarkdownIndex(config.path)
+        self.index = MarkdownIndex(config.path, read_only=config.read_only, meta_dir=self.fs.meta_dir)
         self.index.sync_vault()
         self.calendar = CalendarEngine(
             self.fs,
@@ -203,7 +207,13 @@ class VaultRuntime:
             daily_folder=config.daily_folder,
             templates_folder=config.templates_folder,
         )
-        self.semantic = SemanticSearchEngine(config.path, self.index, embed_fn=embed_fn)
+        self.semantic = SemanticSearchEngine(
+            config.path,
+            self.index,
+            embed_fn=embed_fn,
+            read_only=config.read_only,
+            meta_dir=self.fs.meta_dir,
+        )
         self.query = QueryEngine(self.index)
         self.kanban = KanbanEngine(self.fs, self.index)
         self.media = MediaBridge(self.fs)
@@ -223,12 +233,15 @@ class VaultRuntime:
 
     def _on_fs_event(self, event_type: str, rel_path: str) -> None:
         try:
-            if event_type == "deleted":
+            if event_type == "dir_changed":
+                self.index.sync_vault()
+            elif event_type == "deleted":
                 self.index.remove_file(rel_path)
             else:
-                self.index.index_file(rel_path)
-        except Exception:
-            pass
+                if not self.fs.is_recent_self_write(rel_path):
+                    self.index.index_file(rel_path)
+        except Exception as exc:
+            logger.warning("Watchdog index sync failed for %s (%s): %s", rel_path, event_type, exc)
 
         if self._loop is not None and self.subscribers:
             payload = {"type": "vault_change", "event": event_type, "path": rel_path, "vault_id": self.config.id}
@@ -325,45 +338,91 @@ def create_app(
             return parts[1].strip()
         return None
     registry = VaultRegistry(config_path=config_path)
+    ephemeral_overrides: dict[str, VaultConfig] = {}
+    ephemeral_active_id: list[str | None] = [None]
+    force_daemon_read_only = bool(default_vault_read_only)
+
     if default_vault_path is not None:
         vp = Path(default_vault_path).expanduser().resolve()
-        registry.register_vault(
-            name=vp.name,
-            path=vp,
-            read_only=default_vault_read_only,
-            activate=True,
-        )
+        if force_daemon_read_only:
+            evc = registry.resolve_ephemeral_or_registered(str(vp), read_only_override=True)
+            ephemeral_overrides[evc.id] = evc
+            ephemeral_active_id[0] = evc.id
+        else:
+            registry.register_vault(
+                name=vp.name,
+                path=vp,
+                read_only=False,
+                activate=True,
+            )
+
+    def _apply_ro(vc: VaultConfig) -> VaultConfig:
+        if force_daemon_read_only and not vc.read_only:
+            return replace(vc, read_only=True)
+        return vc
+
+    def _effective_get_vault(vault_id: str) -> VaultConfig | None:
+        if vault_id in ephemeral_overrides:
+            return _apply_ro(ephemeral_overrides[vault_id])
+        vc = registry.get_vault(vault_id)
+        return _apply_ro(vc) if vc is not None else None
+
+    def _effective_list_vaults() -> list[VaultConfig]:
+        items = [_apply_ro(ephemeral_overrides.get(v.id, v)) for v in registry.list_vaults()]
+        seen_ids = {v.id for v in items}
+        for eid, ev in ephemeral_overrides.items():
+            if eid not in seen_ids:
+                items.append(_apply_ro(ev))
+        return items
+
+    def _effective_active_vault() -> VaultConfig | None:
+        if ephemeral_active_id[0] and ephemeral_active_id[0] in ephemeral_overrides:
+            return _apply_ro(ephemeral_overrides[ephemeral_active_id[0]])
+        act = registry.get_active_vault()
+        if act is None:
+            return None
+        if act.id in ephemeral_overrides:
+            return _apply_ro(ephemeral_overrides[act.id])
+        return _apply_ro(act)
 
     runtimes: dict[str, VaultRuntime] = {}
+    runtimes_lock = threading.RLock()
     loop_holder: dict[str, asyncio.AbstractEventLoop | None] = {"loop": None}
 
     def get_runtime(vault_id: str) -> VaultRuntime:
-        vc = registry.get_vault(vault_id)
+        vc = _effective_get_vault(vault_id)
         if vc is None:
             raise HTTPException(status_code=404, detail=f"Unknown vault: {vault_id}")
-        rt = runtimes.get(vault_id)
-        if rt is None:
-            rt = VaultRuntime(vc, loop=loop_holder["loop"], embed_fn=embed_fn)
-            if loop_holder["loop"] is not None:
-                rt.start(loop_holder["loop"])
-            runtimes[vault_id] = rt
-        return rt
+        if not vc.root_path.exists():
+            raise HTTPException(status_code=503, detail=f"Vault root directory is unavailable: {vc.path}")
+        with runtimes_lock:
+            rt = runtimes.get(vault_id)
+            if rt is None or rt.config.read_only != vc.read_only or rt.config.path != vc.path:
+                if rt is not None:
+                    rt.stop()
+                rt = VaultRuntime(vc, loop=loop_holder["loop"], embed_fn=embed_fn)
+                if loop_holder["loop"] is not None:
+                    rt.start(loop_holder["loop"])
+                runtimes[vault_id] = rt
+            return rt
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         loop = asyncio.get_running_loop()
         loop_holder["loop"] = loop
-        for vc in registry.list_vaults():
-            if vc.root_path.exists():
-                rt = VaultRuntime(vc, loop=loop, embed_fn=embed_fn)
-                rt.start(loop)
-                runtimes[vc.id] = rt
+        with runtimes_lock:
+            for vc in _effective_list_vaults():
+                if vc.root_path.exists():
+                    rt = VaultRuntime(vc, loop=loop, embed_fn=embed_fn)
+                    rt.start(loop)
+                    runtimes[vc.id] = rt
         try:
             yield
         finally:
-            for rt in list(runtimes.values()):
-                rt.stop()
-            runtimes.clear()
+            with runtimes_lock:
+                for rt in list(runtimes.values()):
+                    rt.stop()
+                runtimes.clear()
 
     app = FastAPI(
         title="A.I.M. MD Local Vault Daemon",
@@ -411,24 +470,29 @@ def create_app(
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        active = registry.get_active_vault()
+        active = _effective_active_vault()
         return {
             "status": "ok",
             "service": "aim-md",
             "version": __version__,
             "active_vault_id": active.id if active else None,
-            "vault_count": len(registry.list_vaults()),
+            "vault_count": len(_effective_list_vaults()),
         }
 
     @app.get("/api/vaults")
     def list_vaults() -> dict[str, Any]:
-        active = registry.get_active_vault()
+        active = _effective_active_vault()
         return {
             "active_vault_id": active.id if active else None,
-            "vaults": [v.to_dict() for v in registry.list_vaults()],
+            "vaults": [v.to_dict() for v in _effective_list_vaults()],
         }
 
     def _require_dynamic_vault_mutation_allowed() -> None:
+        if force_daemon_read_only:
+            raise HTTPException(
+                status_code=403,
+                detail="Vault registry mutation is disabled while daemon is running in --read-only mode.",
+            )
         allow_dyn = os.environ.get("AIM_MD_ALLOW_DYNAMIC_VAULTS", "").strip().lower() in ("1", "true", "yes")
         if not is_loopback_bind and not allow_dyn:
             raise HTTPException(
@@ -450,15 +514,26 @@ def create_app(
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        if vc.id in runtimes:
-            runtimes.pop(vc.id).stop()
+        ephemeral_overrides.pop(vc.id, None)
+        if req.activate:
+            ephemeral_active_id[0] = None
+        with runtimes_lock:
+            if vc.id in runtimes:
+                runtimes.pop(vc.id).stop()
         get_runtime(vc.id)
-        return {"vault": vc.to_dict(), "active_vault_id": registry.get_active_vault().id}
+        active = _effective_active_vault()
+        return {"vault": vc.to_dict(), "active_vault_id": active.id if active else None}
 
     @app.post("/api/vaults/{vault_id}/activate")
     def activate_vault(vault_id: str) -> dict[str, Any]:
+        if vault_id in ephemeral_overrides and registry.get_vault(vault_id) is None:
+            ephemeral_active_id[0] = vault_id
+            evc = _apply_ro(ephemeral_overrides[vault_id])
+            get_runtime(evc.id)
+            return {"active_vault_id": evc.id, "vault": evc.to_dict()}
         try:
-            vc = registry.set_active_vault(vault_id)
+            vc = _apply_ro(registry.set_active_vault(vault_id))
+            ephemeral_active_id[0] = None
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         get_runtime(vc.id)
@@ -467,13 +542,17 @@ def create_app(
     @app.delete("/api/vaults/{vault_id}")
     def remove_vault(vault_id: str) -> dict[str, Any]:
         _require_dynamic_vault_mutation_allowed()
-        if vault_id in runtimes:
-            runtimes.pop(vault_id).stop()
+        with runtimes_lock:
+            if vault_id in runtimes:
+                runtimes.pop(vault_id).stop()
+        ephemeral_overrides.pop(vault_id, None)
+        if ephemeral_active_id[0] == vault_id:
+            ephemeral_active_id[0] = None
         try:
             registry.unregister_vault(vault_id)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        active = registry.get_active_vault()
+        active = _effective_active_vault()
         return {"removed": vault_id, "active_vault_id": active.id if active else None}
 
     @app.get("/api/vaults/{vault_id}/tree")
@@ -549,47 +628,50 @@ def create_app(
         vault_id: str,
         path: str = Query(...),
         expected_etag: str | None = Query(default=None),
+        if_match: str | None = Header(default=None, alias="If-Match"),
     ) -> dict[str, Any]:
         rt = get_runtime(vault_id)
+        effective_etag = expected_etag if expected_etag is not None else if_match
         try:
-            rt.fs.delete_note(path, expected_etag=expected_etag)
+            canonical_deleted = rt.fs.delete_note(path, expected_etag=effective_etag)
         except Exception as exc:
             raise _translate_vault_error(exc) from exc
-        rt.index.remove_file(path)
-        return {"deleted": path}
+        rt.index.remove_file(canonical_deleted)
+        return {"deleted": canonical_deleted}
 
     @app.post("/api/vaults/{vault_id}/notes/toggle-task")
     def toggle_task(vault_id: str, req: ToggleTaskRequest) -> dict[str, Any]:
         rt = get_runtime(vault_id)
-        try:
-            doc = rt.fs.read_note(req.path)
-        except Exception as exc:
-            raise _translate_vault_error(exc) from exc
+        with rt.fs.write_lock():
+            try:
+                doc = rt.fs.read_note(req.path)
+            except Exception as exc:
+                raise _translate_vault_error(exc) from exc
 
-        expected = req.expected_etag if req.expected_etag is not None else doc.etag
-        lines = doc.content.splitlines(keepends=True)
-        idx_line = req.line_number - 1
-        if idx_line < 0 or idx_line >= len(lines):
-            raise HTTPException(status_code=400, detail=f"Line {req.line_number} out of range")
+            expected = req.expected_etag if req.expected_etag is not None else doc.etag
+            lines = doc.content.splitlines(keepends=True)
+            idx_line = req.line_number - 1
+            if idx_line < 0 or idx_line >= len(lines):
+                raise HTTPException(status_code=400, detail=f"Line {req.line_number} out of range")
 
-        raw_line = lines[idx_line]
-        line_ending = "\r\n" if raw_line.endswith("\r\n") else ("\n" if raw_line.endswith("\n") else "")
-        stripped = raw_line[:-len(line_ending)] if line_ending else raw_line
-        m = TASK_TOGGLE_RE.match(stripped)
-        if not m:
-            raise HTTPException(status_code=400, detail=f"Line {req.line_number} is not a Markdown checkbox task")
+            raw_line = lines[idx_line]
+            line_ending = "\r\n" if raw_line.endswith("\r\n") else ("\n" if raw_line.endswith("\n") else "")
+            stripped = raw_line[:-len(line_ending)] if line_ending else raw_line
+            m = TASK_TOGGLE_RE.match(stripped)
+            if not m:
+                raise HTTPException(status_code=400, detail=f"Line {req.line_number} is not a Markdown checkbox task")
 
-        next_char = " " if m.group(2).lower() == "x" else "x"
-        lines[idx_line] = f"{m.group(1)}{next_char}{m.group(3)}{line_ending}"
-        new_content = "".join(lines)
+            next_char = " " if m.group(2).lower() == "x" else "x"
+            lines[idx_line] = f"{m.group(1)}{next_char}{m.group(3)}{line_ending}"
+            new_content = "".join(lines)
 
-        try:
-            updated = rt.fs.write_note(doc.path, new_content, expected_etag=expected)
-        except Exception as exc:
-            raise _translate_vault_error(exc) from exc
-        rt.index.index_file(updated.path)
-        outline = rt.index.get_outline(updated.path)
-        return {**updated.to_dict(), "tasks": outline["tasks"]}
+            try:
+                updated = rt.fs.write_note(doc.path, new_content, expected_etag=expected)
+            except Exception as exc:
+                raise _translate_vault_error(exc) from exc
+            rt.index.index_file(updated.path)
+            outline = rt.index.get_outline(updated.path)
+            return {**updated.to_dict(), "tasks": outline["tasks"]}
 
     @app.get("/api/vaults/{vault_id}/backlinks")
     def note_backlinks(vault_id: str, path: str = Query(...)) -> dict[str, Any]:

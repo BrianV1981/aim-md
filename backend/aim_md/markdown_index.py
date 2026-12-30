@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Iterator
 import yaml
 
-from aim_md.vault_fs import HIDDEN_SKIP_DIRS
+from aim_md.vault_fs import HIDDEN_SKIP_DIRS, VaultFS, compute_etag, resolve_vault_meta_dir
 
 
 FRONTMATTER_RE = re.compile(r"\A\ufeff?---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
@@ -180,11 +180,17 @@ def parse_markdown_document(rel_path: str, content: str) -> ParsedMarkdown:
 
 
 class MarkdownIndex:
-    """Derived SQLite FTS5 + backlink/tag/task index stored under <vault>/.aim-md/index.db."""
+    """Derived SQLite FTS5 + backlink/tag/task index stored under `<vault>/.aim-md/index.db` (or `~/.aim/cache/aim-md/` when read-only)."""
 
-    def __init__(self, vault_root: Path | str) -> None:
+    def __init__(
+        self,
+        vault_root: Path | str,
+        read_only: bool = False,
+        meta_dir: Path | None = None,
+    ) -> None:
         self.root = Path(os.path.realpath(str(Path(vault_root).expanduser())))
-        self.meta_dir = self.root / ".aim-md"
+        self.read_only = read_only
+        self.meta_dir = meta_dir if meta_dir is not None else resolve_vault_meta_dir(self.root, read_only=read_only)
         self.db_path = self.meta_dir / "index.db"
         self._lock = threading.RLock()
         self._init_schema()

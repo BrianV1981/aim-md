@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import os
+import threading
+import time
+from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastmcp import FastMCP
 
@@ -14,6 +18,9 @@ from aim_md.query_engine import QueryEngine
 from aim_md.semantic_search import SemanticSearchEngine
 from aim_md.vault_fs import VaultFS
 from aim_md.vault_registry import VaultConfig, VaultRegistry
+
+
+VALID_TASK_STATUSES = frozenset({"open", "done", "all"})
 
 
 class McpVaultService:
@@ -26,38 +33,68 @@ class McpVaultService:
         default_vault_read_only: bool = False,
     ) -> None:
         self.registry = VaultRegistry(config_path=config_path)
+        self.force_read_only = bool(default_vault_read_only)
+        self._cache_lock = threading.RLock()
+        self._bundle_cache: dict[tuple[str, bool], tuple[VaultFS, MarkdownIndex, float]] = {}
+        self._ephemeral_default: VaultConfig | None = None
         if default_vault_path is not None:
-            vp = Path(default_vault_path).expanduser().resolve()
-            self.registry.register_vault(
-                name=vp.name,
-                path=vp,
-                read_only=default_vault_read_only,
-                activate=True,
+            self._ephemeral_default = self.registry.resolve_ephemeral_or_registered(
+                str(default_vault_path),
+                read_only_override=self.force_read_only,
             )
+
+    def _effective_vc(self, vc: VaultConfig) -> VaultConfig:
+        if self.force_read_only and not vc.read_only:
+            return replace(vc, read_only=True)
+        return vc
 
     def _resolve_vault(self, vault_id: str | None = None) -> VaultConfig:
         if vault_id:
+            if self._ephemeral_default is not None and self._ephemeral_default.id == vault_id:
+                return self._effective_vc(self._ephemeral_default)
             vc = self.registry.get_vault(vault_id)
             if vc is None:
                 raise ValueError(f"Unknown vault_id: {vault_id}")
-            return vc
+            return self._effective_vc(vc)
+        if self._ephemeral_default is not None:
+            return self._effective_vc(self._ephemeral_default)
         active = self.registry.get_active_vault()
         if active is None:
             raise ValueError("No active vault configured. Register a vault via `aim-md vaults add`.")
-        return active
+        return self._effective_vc(active)
 
-    def _bundle(self, vault_id: str | None = None) -> tuple[VaultConfig, VaultFS, MarkdownIndex]:
+    def _bundle(self, vault_id: str | None = None, force_sync: bool = False) -> tuple[VaultConfig, VaultFS, MarkdownIndex]:
         vc = self._resolve_vault(vault_id)
-        fs = VaultFS(vc.path, read_only=vc.read_only)
-        idx = MarkdownIndex(vc.path)
-        idx.sync_vault()
-        return vc, fs, idx
+        cache_key = (os.path.normcase(vc.path), vc.read_only)
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = self._bundle_cache.get(cache_key)
+            if cached is None:
+                fs = VaultFS(vc.path, read_only=vc.read_only)
+                idx = MarkdownIndex(vc.path, read_only=vc.read_only)
+                idx.sync_vault()
+                self._bundle_cache[cache_key] = (fs, idx, now)
+                return vc, fs, idx
+
+            fs, idx, last_sync = cached
+            if force_sync or (now - last_sync) >= 1.0:
+                idx.sync_vault()
+                self._bundle_cache[cache_key] = (fs, idx, time.monotonic())
+            return vc, fs, idx
 
     def vault_list(self) -> dict[str, Any]:
-        active = self.registry.get_active_vault()
+        reg_vaults = [self._effective_vc(v) for v in self.registry.list_vaults()]
+        if self._ephemeral_default is not None:
+            eph = self._effective_vc(self._ephemeral_default)
+            if not any(v.id == eph.id for v in reg_vaults):
+                reg_vaults.insert(0, eph)
+            active_id: str | None = eph.id
+        else:
+            active = self.registry.get_active_vault()
+            active_id = active.id if active else None
         return {
-            "active_vault_id": active.id if active else None,
-            "vaults": [v.to_dict() for v in self.registry.list_vaults()],
+            "active_vault_id": active_id,
+            "vaults": [v.to_dict() for v in reg_vaults],
         }
 
     def vault_search(
@@ -68,7 +105,7 @@ class McpVaultService:
         semantic: bool = True,
     ) -> dict[str, Any]:
         vc, _, idx = self._bundle(vault_id)
-        sem = SemanticSearchEngine(vc.path, idx)
+        sem = SemanticSearchEngine(vc.path, idx, read_only=vc.read_only)
         res = sem.search(query, limit=max(1, min(50, limit)), allow_semantic=semantic)
         return {"vault_id": vc.id, **res}
 
@@ -109,12 +146,13 @@ class McpVaultService:
         vc, fs, idx = self._bundle(vault_id)
         cal = CalendarEngine(fs, idx, daily_folder=vc.daily_folder, templates_folder=vc.templates_folder)
         target_date = cal.parse_date(date_str)
-        doc, created = cal.get_or_create_daily_note(target_date, create_if_missing=True)
-        clean_append = text.rstrip("\r\n")
-        if clean_append:
-            sep = "" if doc.content.endswith("\n") else "\n"
-            doc = fs.write_note(doc.path, f"{doc.content}{sep}{clean_append}\n", expected_etag=doc.etag)
-            idx.index_file(doc.path)
+        with fs.write_lock():
+            doc, created = cal.get_or_create_daily_note(target_date, create_if_missing=True)
+            clean_append = text.rstrip("\r\n")
+            if clean_append:
+                sep = "" if doc.content.endswith("\n") else "\n"
+                doc = fs.write_note(doc.path, f"{doc.content}{sep}{clean_append}\n", expected_etag=doc.etag)
+                idx.index_file(doc.path)
         return {"vault_id": vc.id, "created": created, "date": target_date.isoformat(), **doc.to_dict()}
 
     def vault_query(
@@ -134,8 +172,11 @@ class McpVaultService:
         folder: str | None = None,
         vault_id: str | None = None,
     ) -> dict[str, Any]:
+        norm_status = (status or "").strip().lower()
+        if norm_status not in VALID_TASK_STATUSES:
+            raise ValueError(f"Invalid task status {status!r}; expected one of 'open', 'done', or 'all'.")
         vc, _, idx = self._bundle(vault_id)
-        checked = False if status == "open" else (True if status == "done" else None)
+        checked = False if norm_status == "open" else (True if norm_status == "done" else None)
         tasks = idx.list_tasks(checked=checked, tag=tag, folder=folder)
         return {"vault_id": vc.id, "count": len(tasks), "tasks": tasks}
 
@@ -213,7 +254,7 @@ def build_mcp_server(
 
     @mcp.tool()
     def vault_query_tasks(
-        status: str = "open",
+        status: Literal["open", "done", "all"] = "open",
         tag: str | None = None,
         folder: str | None = None,
         vault_id: str | None = None,

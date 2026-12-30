@@ -5,19 +5,30 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import threading
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
 
 
-BLOCKED_DIR_SEGMENTS = frozenset({".git", ".aim-md"})
+BLOCKED_DIR_SEGMENTS = frozenset({".git", ".aim-md", ".obsidian", ".trash"})
 HIDDEN_SKIP_DIRS = frozenset({".git", ".aim-md", ".obsidian", ".trash", "node_modules", "__pycache__"})
+ALLOWED_NOTE_EXTENSIONS = frozenset({".md", ".markdown"})
+WINDOWS_RESERVED_STEMS = frozenset({
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    *(f"com{i}" for i in range(1, 10)),
+    *(f"lpt{i}" for i in range(1, 10)),
+})
 
 
 class VaultError(Exception):
@@ -62,6 +73,156 @@ def normalize_etag(etag: str | None) -> str | None:
     return cleaned
 
 
+def atomic_write_bytes(dst_path: Path, payload: bytes) -> None:
+    """Atomically writes `payload` via a sibling `.tmp` file + `os.fsync` + `os.replace`."""
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dst_path.parent / f".{dst_path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        with open(tmp_path, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+
+        last_err: OSError | None = None
+        for attempt in range(5):
+            try:
+                os.replace(tmp_path, dst_path)
+                last_err = None
+                break
+            except PermissionError as err:
+                last_err = err
+                time.sleep(0.02 * (attempt + 1))
+        if last_err is not None:
+            raise last_err
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+class _ReentrantProcessFileLock:
+    """Combines an in-process reentrant `threading.RLock` with an outermost-depth OS advisory file lock."""
+
+    def __init__(self, lock_path: Path) -> None:
+        self.lock_path = lock_path
+        self._rlock = threading.RLock()
+        self._depth = 0
+
+    @contextmanager
+    def acquire(self, timeout_sec: float = 15.0) -> Iterator[None]:
+        with self._rlock:
+            self._depth += 1
+            fh = None
+            locked_os = False
+            try:
+                if self._depth == 1:
+                    self.lock_path.parent.mkdir(parents=True, exist_ok=True)
+                    fh = open(self.lock_path, "a+b")
+                    fh.seek(0, os.SEEK_END)
+                    if fh.tell() == 0:
+                        fh.write(b"0")
+                        fh.flush()
+                    fh.seek(0)
+                    deadline = time.monotonic() + timeout_sec
+                    if os.name == "nt":
+                        import msvcrt
+
+                        while True:
+                            try:
+                                fh.seek(0)
+                                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                                locked_os = True
+                                break
+                            except OSError:
+                                if time.monotonic() >= deadline:
+                                    raise TimeoutError(f"Timed out acquiring file lock: {self.lock_path}")
+                                time.sleep(0.01)
+                    else:
+                        import fcntl
+
+                        while True:
+                            try:
+                                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                locked_os = True
+                                break
+                            except BlockingIOError:
+                                if time.monotonic() >= deadline:
+                                    raise TimeoutError(f"Timed out acquiring file lock: {self.lock_path}")
+                                time.sleep(0.01)
+                yield
+            finally:
+                try:
+                    if locked_os and fh is not None:
+                        try:
+                            if os.name == "nt":
+                                import msvcrt
+
+                                fh.seek(0)
+                                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                            else:
+                                import fcntl
+
+                                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                        except OSError:
+                            pass
+                    if fh is not None:
+                        try:
+                            fh.close()
+                        except OSError:
+                            pass
+                finally:
+                    self._depth -= 1
+
+
+_LOCK_TABLE_GUARD = threading.Lock()
+_LOCK_TABLE: dict[str, _ReentrantProcessFileLock] = {}
+
+
+@contextmanager
+def cross_process_lock(lock_file: Path, timeout_sec: float = 15.0) -> Iterator[None]:
+    key = os.path.normcase(str(Path(os.path.realpath(str(lock_file)))))
+    with _LOCK_TABLE_GUARD:
+        lock_obj = _LOCK_TABLE.get(key)
+        if lock_obj is None:
+            lock_obj = _ReentrantProcessFileLock(Path(lock_file))
+            _LOCK_TABLE[key] = lock_obj
+    with lock_obj.acquire(timeout_sec=timeout_sec):
+        yield
+
+
+def _external_cache_dir_for_vault(canonical_root: Path) -> Path:
+    base_env = os.environ.get("AIM_MD_CACHE_DIR", "").strip()
+    cache_base = Path(base_env).expanduser() if base_env else (Path.home() / ".aim" / "cache" / "aim-md")
+    digest = hashlib.sha256(os.path.normcase(str(canonical_root)).encode("utf-8")).hexdigest()[:20]
+    target = cache_base / digest
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def resolve_vault_meta_dir(vault_root: Path | str, read_only: bool = False) -> Path:
+    """Resolves `<vault>/.aim-md` for writable vaults, relocating to `~/.aim/cache/aim-md/<hash>` when read-only or unwritable."""
+    canonical = Path(os.path.realpath(str(Path(vault_root).expanduser())))
+    if read_only:
+        return _external_cache_dir_for_vault(canonical)
+
+    in_vault = canonical / ".aim-md"
+    probe = in_vault / f".write_probe_{os.getpid()}_{uuid.uuid4().hex[:6]}.tmp"
+    try:
+        in_vault.mkdir(parents=True, exist_ok=True)
+        probe.write_bytes(b"")
+        probe.unlink()
+        return in_vault
+    except OSError:
+        if probe.exists():
+            try:
+                probe.unlink()
+            except OSError:
+                pass
+        return _external_cache_dir_for_vault(canonical)
+
+
 @dataclass(slots=True)
 class NoteDocument:
     path: str
@@ -82,10 +243,40 @@ class VaultFS:
         if not self.root.exists() or not self.root.is_dir():
             raise ValueError(f"Vault root does not exist: {self.root}")
         self.read_only = read_only
+        self.meta_dir = resolve_vault_meta_dir(self.root, read_only=read_only)
+        self._lock_file = self.meta_dir / ".vault_write.lock"
+        self._recent_guard = threading.Lock()
+        self._recent_writes: dict[str, tuple[str, float]] = {}
 
     def _ensure_writable(self) -> None:
         if self.read_only:
             raise ReadOnlyVaultError(f"Vault at {self.root} is mounted read-only.")
+
+    @contextmanager
+    def write_lock(self) -> Iterator[None]:
+        with cross_process_lock(self._lock_file):
+            yield
+
+    def is_recent_self_write(self, rel_posix: str) -> bool:
+        now = time.monotonic()
+        with self._recent_guard:
+            expired = [k for k, (_, exp) in self._recent_writes.items() if exp < now]
+            for k in expired:
+                self._recent_writes.pop(k, None)
+            entry = self._recent_writes.get(rel_posix)
+            if entry is None:
+                return False
+            expected_etag, _ = entry
+        try:
+            target = self.resolve_safe_path(rel_posix, allow_missing=False)
+            current_etag = compute_etag(target.read_bytes())
+            return current_etag == expected_etag
+        except Exception:
+            return False
+
+    def _record_self_write(self, rel_posix: str, etag: str) -> None:
+        with self._recent_guard:
+            self._recent_writes[rel_posix] = (etag, time.monotonic() + 2.0)
 
     def resolve_safe_path(self, rel_path: str, allow_missing: bool = False) -> Path:
         if not isinstance(rel_path, str):
@@ -93,19 +284,28 @@ class VaultFS:
         cleaned = rel_path.strip()
         if not cleaned or "\x00" in cleaned:
             raise PathContainmentError("Empty or null-byte path rejected.")
-        if cleaned.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", cleaned):
-            raise PathContainmentError(f"Absolute path rejected: {rel_path}")
+        if cleaned.startswith(("/", "\\")) or ":" in cleaned:
+            raise PathContainmentError(f"Absolute path, drive prefix, or NTFS ADS colon rejected: {rel_path}")
 
         normalized = cleaned.replace("\\", "/")
-        raw_parts = [p for p in normalized.split("/") if p and p != "."]
+        split_segments = [s for s in normalized.split("/") if s != ""]
+        raw_parts: list[str] = []
+        for raw_seg in split_segments:
+            if raw_seg == ".":
+                continue
+            if raw_seg == "..":
+                raise PathContainmentError(f"Parent traversal rejected: {rel_path}")
+            if raw_seg.endswith(".") or raw_seg.endswith(" "):
+                raise PathContainmentError(f"Trailing dot or space in path segment rejected: {rel_path}")
+            if raw_seg.lower() in BLOCKED_DIR_SEGMENTS:
+                raise PathContainmentError(f"Protected internal directory rejected: {rel_path}")
+            stem_candidate = raw_seg.split(".", 1)[0].strip().lower()
+            if stem_candidate in WINDOWS_RESERVED_STEMS:
+                raise PathContainmentError(f"Reserved OS device name rejected: {rel_path}")
+            raw_parts.append(raw_seg)
+
         if not raw_parts:
             raise PathContainmentError("Vault root cannot be addressed as a file.")
-
-        for part in raw_parts:
-            if part == "..":
-                raise PathContainmentError(f"Parent traversal rejected: {rel_path}")
-            if part.lower() in BLOCKED_DIR_SEGMENTS:
-                raise PathContainmentError(f"Protected internal directory rejected: {rel_path}")
 
         joined = self.root.joinpath(*raw_parts)
         resolved = Path(os.path.realpath(str(joined)))
@@ -121,17 +321,26 @@ class VaultFS:
         for part in rel_after.parts:
             if part.lower() in BLOCKED_DIR_SEGMENTS:
                 raise PathContainmentError(f"Symlink into protected directory rejected: {rel_path}")
+            stem_after = part.split(".", 1)[0].strip().lower()
+            if stem_after in WINDOWS_RESERVED_STEMS:
+                raise PathContainmentError(f"Resolved reserved OS device name rejected: {rel_path}")
 
         if not allow_missing and not resolved.exists():
             raise NoteNotFoundError(f"Note not found: {self.to_rel_posix(resolved)}")
 
         return resolved
 
+    @staticmethod
+    def _ensure_markdown_note_extension(rel_path: str, resolved: Path) -> None:
+        if resolved.suffix.lower() not in ALLOWED_NOTE_EXTENSIONS:
+            raise PathContainmentError(f"Note operations require a .md or .markdown extension: {rel_path}")
+
     def to_rel_posix(self, abs_path: Path) -> str:
         return abs_path.relative_to(self.root).as_posix()
 
     def read_note(self, rel_path: str) -> NoteDocument:
         target = self.resolve_safe_path(rel_path, allow_missing=False)
+        self._ensure_markdown_note_extension(rel_path, target)
         if not target.is_file():
             raise NoteNotFoundError(f"Not a file: {rel_path}")
         raw = target.read_bytes()
@@ -153,70 +362,50 @@ class VaultFS:
     ) -> NoteDocument:
         self._ensure_writable()
         target = self.resolve_safe_path(rel_path, allow_missing=True)
+        self._ensure_markdown_note_extension(rel_path, target)
         norm_expected = normalize_etag(expected_etag)
 
-        exists = target.exists()
-        if exists and target.is_dir():
-            raise PathContainmentError(f"Cannot overwrite directory with file: {rel_path}")
+        with self.write_lock():
+            exists = target.exists()
+            if exists and target.is_dir():
+                raise PathContainmentError(f"Cannot overwrite directory with file: {rel_path}")
 
-        if create_only and exists:
-            existing_bytes = target.read_bytes()
-            raise ConcurrencyConflictError(
-                f"Note already exists: {rel_path}",
-                current_etag=compute_etag(existing_bytes),
-                current_content=existing_bytes.decode("utf-8", errors="replace"),
-            )
-
-        if norm_expected is not None:
-            if exists:
+            if create_only and exists:
                 existing_bytes = target.read_bytes()
-                current_etag = compute_etag(existing_bytes)
-                if current_etag != norm_expected:
-                    raise ConcurrencyConflictError(
-                        f"ETag mismatch on {rel_path}",
-                        current_etag=current_etag,
-                        current_content=existing_bytes.decode("utf-8", errors="replace"),
-                    )
-            elif norm_expected != "":
                 raise ConcurrencyConflictError(
-                    f"Expected existing ETag on missing file {rel_path}",
-                    current_etag=None,
-                    current_content=None,
+                    f"Note already exists: {rel_path}",
+                    current_etag=compute_etag(existing_bytes),
+                    current_content=existing_bytes.decode("utf-8", errors="replace"),
                 )
 
-        target.parent.mkdir(parents=True, exist_ok=True)
-        payload = content.encode("utf-8")
-        tmp_path = target.parent / f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+            if norm_expected is not None:
+                if exists:
+                    existing_bytes = target.read_bytes()
+                    current_etag = compute_etag(existing_bytes)
+                    if current_etag != norm_expected:
+                        raise ConcurrencyConflictError(
+                            f"ETag mismatch on {rel_path}",
+                            current_etag=current_etag,
+                            current_content=existing_bytes.decode("utf-8", errors="replace"),
+                        )
+                elif norm_expected != "":
+                    raise ConcurrencyConflictError(
+                        f"Expected existing ETag on missing file {rel_path}",
+                        current_etag=None,
+                        current_content=None,
+                    )
 
-        try:
-            with open(tmp_path, "wb") as fh:
-                fh.write(payload)
-                fh.flush()
-                os.fsync(fh.fileno())
+            payload = content.encode("utf-8")
+            atomic_write_bytes(target, payload)
+            stat = target.stat()
+            rel_posix = self.to_rel_posix(target)
+            new_etag = compute_etag(payload)
+            self._record_self_write(rel_posix, new_etag)
 
-            last_err: OSError | None = None
-            for attempt in range(4):
-                try:
-                    os.replace(tmp_path, target)
-                    last_err = None
-                    break
-                except PermissionError as err:
-                    last_err = err
-                    time.sleep(0.02 * (attempt + 1))
-            if last_err is not None:
-                raise last_err
-        finally:
-            if tmp_path.exists():
-                try:
-                    tmp_path.unlink()
-                except OSError:
-                    pass
-
-        stat = target.stat()
         return NoteDocument(
-            path=self.to_rel_posix(target),
+            path=rel_posix,
             content=content,
-            etag=compute_etag(payload),
+            etag=new_etag,
             mtime_ms=int(stat.st_mtime * 1000),
             size_bytes=len(payload),
         )
@@ -229,35 +418,47 @@ class VaultFS:
     ) -> NoteDocument:
         self._ensure_writable()
         target = self.resolve_safe_path(rel_path, allow_missing=True)
+        self._ensure_markdown_note_extension(rel_path, target)
         safe_tag = re.sub(r"[^a-zA-Z0-9_-]+", "", device_tag) or "local"
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         stem = target.stem
         suffix = target.suffix or ".md"
-        conflict_name = f"{stem}.conflict-{safe_tag}-{stamp}{suffix}"
-        conflict_rel = (
-            f"{target.parent.relative_to(self.root).as_posix()}/{conflict_name}"
-            if target.parent != self.root
-            else conflict_name
-        )
-        return self.write_note(conflict_rel, incoming_content)
+        parent_rel = target.parent.relative_to(self.root).as_posix() if target.parent != self.root else ""
 
-    def delete_note(self, rel_path: str, expected_etag: str | None = None) -> None:
+        for _ in range(8):
+            now_utc = datetime.now(timezone.utc)
+            ms = now_utc.microsecond // 1000
+            stamp = f"{now_utc.strftime('%Y%m%dT%H%M%S')}{ms:03d}Z-{uuid.uuid4().hex[:6]}"
+            conflict_name = f"{stem}.conflict-{safe_tag}-{stamp}{suffix}"
+            conflict_rel = f"{parent_rel}/{conflict_name}" if parent_rel else conflict_name
+            try:
+                return self.write_note(conflict_rel, incoming_content, create_only=True)
+            except ConcurrencyConflictError:
+                continue
+        raise RuntimeError(f"Unable to allocate unique conflict copy path for {rel_path}")
+
+    def delete_note(self, rel_path: str, expected_etag: str | None = None) -> str:
         self._ensure_writable()
-        target = self.resolve_safe_path(rel_path, allow_missing=False)
-        norm_expected = normalize_etag(expected_etag)
-        if norm_expected is not None:
-            existing_bytes = target.read_bytes()
-            current_etag = compute_etag(existing_bytes)
-            if current_etag != norm_expected:
-                raise ConcurrencyConflictError(
-                    f"ETag mismatch before delete on {rel_path}",
-                    current_etag=current_etag,
-                    current_content=existing_bytes.decode("utf-8", errors="replace"),
-                )
-        target.unlink()
+        with self.write_lock():
+            target = self.resolve_safe_path(rel_path, allow_missing=False)
+            self._ensure_markdown_note_extension(rel_path, target)
+            if not target.is_file():
+                raise NoteNotFoundError(f"Not a file: {rel_path}")
+            canonical_rel = self.to_rel_posix(target)
+            norm_expected = normalize_etag(expected_etag)
+            if norm_expected is not None:
+                existing_bytes = target.read_bytes()
+                current_etag = compute_etag(existing_bytes)
+                if current_etag != norm_expected:
+                    raise ConcurrencyConflictError(
+                        f"ETag mismatch before delete on {rel_path}",
+                        current_etag=current_etag,
+                        current_content=existing_bytes.decode("utf-8", errors="replace"),
+                    )
+            target.unlink()
+            return canonical_rel
 
     def list_markdown_files(self) -> list[str]:
-        results: list[str] = []
+        seen: set[str] = set()
         for dirpath, dirnames, filenames in os.walk(self.root):
             dirnames[:] = sorted(
                 d for d in dirnames if d.lower() not in HIDDEN_SKIP_DIRS and not d.startswith(".")
@@ -266,14 +467,16 @@ class VaultFS:
             for fname in sorted(filenames):
                 if fname.startswith(".") or fname.endswith(".tmp"):
                     continue
-                if fname.lower().endswith(".md"):
+                if Path(fname).suffix.lower() in ALLOWED_NOTE_EXTENSIONS:
                     full = Path(os.path.realpath(str(current_dir / fname)))
                     try:
                         rel = full.relative_to(self.root).as_posix()
                     except ValueError:
                         continue
-                    results.append(rel)
-        return sorted(results)
+                    if any(seg.lower() in BLOCKED_DIR_SEGMENTS for seg in Path(rel).parts):
+                        continue
+                    seen.add(rel)
+        return sorted(seen)
 
     def build_tree(self) -> dict[str, Any]:
         files = self.list_markdown_files()
@@ -311,6 +514,14 @@ class _VaultWatchdogHandler(FileSystemEventHandler):
         self.root = root
         self.callback = callback
 
+    def _is_hidden_rel(self, raw_path: str | bytes) -> bool:
+        path_str = os.fsdecode(raw_path)
+        try:
+            rel = Path(os.path.abspath(path_str)).relative_to(self.root)
+        except ValueError:
+            return True
+        return any(part.lower() in HIDDEN_SKIP_DIRS or part.startswith(".") for part in rel.parts)
+
     def _dispatch_path(self, event_type: str, raw_path: str | bytes) -> None:
         path_str = os.fsdecode(raw_path)
         name = os.path.basename(path_str)
@@ -323,28 +534,37 @@ class _VaultWatchdogHandler(FileSystemEventHandler):
             return
         if any(part.lower() in HIDDEN_SKIP_DIRS or part.startswith(".") for part in rel.parts):
             return
-        if rel.suffix.lower() != ".md":
+        if rel.suffix.lower() not in ALLOWED_NOTE_EXTENSIONS:
             return
         self.callback(event_type, rel.as_posix())
 
     def on_created(self, event: FileSystemEvent) -> None:
-        if not event.is_directory:
-            self._dispatch_path("created", event.src_path)
+        if event.is_directory:
+            if not self._is_hidden_rel(event.src_path):
+                self.callback("dir_changed", "")
+            return
+        self._dispatch_path("created", event.src_path)
 
     def on_modified(self, event: FileSystemEvent) -> None:
         if not event.is_directory:
             self._dispatch_path("modified", event.src_path)
 
     def on_deleted(self, event: FileSystemEvent) -> None:
-        if not event.is_directory:
-            self._dispatch_path("deleted", event.src_path)
+        if event.is_directory:
+            if not self._is_hidden_rel(event.src_path):
+                self.callback("dir_changed", "")
+            return
+        self._dispatch_path("deleted", event.src_path)
 
     def on_moved(self, event: FileSystemEvent) -> None:
-        if not event.is_directory:
-            self._dispatch_path("deleted", event.src_path)
-            dest = getattr(event, "dest_path", None)
-            if dest:
-                self._dispatch_path("created", dest)
+        dest = getattr(event, "dest_path", None)
+        if event.is_directory:
+            if not self._is_hidden_rel(event.src_path) or (dest and not self._is_hidden_rel(dest)):
+                self.callback("dir_changed", "")
+            return
+        self._dispatch_path("deleted", event.src_path)
+        if dest:
+            self._dispatch_path("created", dest)
 
 
 class VaultWatcher:

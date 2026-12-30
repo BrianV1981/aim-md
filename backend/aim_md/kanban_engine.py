@@ -110,25 +110,26 @@ class KanbanEngine:
         if not clean_text:
             raise ValueError("Card text cannot be empty.")
 
-        doc = self.fs.read_note(rel_path)
-        columns = self._parse_columns(doc.content)
-        if column_index < 0 or column_index >= len(columns):
-            raise ValueError(f"Column index {column_index} out of range.")
+        with self.fs.write_lock():
+            doc = self.fs.read_note(rel_path)
+            columns = self._parse_columns(doc.content)
+            if column_index < 0 or column_index >= len(columns):
+                raise ValueError(f"Column index {column_index} out of range.")
 
-        target_col = columns[column_index]
-        insert_after_idx0 = target_col["last_insert_line"] - 1
-        lines = doc.content.splitlines()
-        mark = "x" if checked else " "
-        lines.insert(insert_after_idx0 + 1, f"- [{mark}] {clean_text}")
+            target_col = columns[column_index]
+            insert_after_idx0 = target_col["last_insert_line"] - 1
+            lines = doc.content.splitlines()
+            mark = "x" if checked else " "
+            lines.insert(insert_after_idx0 + 1, f"- [{mark}] {clean_text}")
 
-        new_content = "\n".join(lines) + ("\n" if doc.content.endswith("\n") else "")
-        self.fs.write_note(
-            doc.path,
-            new_content,
-            expected_etag=expected_etag if expected_etag is not None else doc.etag,
-        )
-        self.index.index_file(doc.path)
-        return self.read_board(doc.path)
+            new_content = "\n".join(lines) + ("\n" if doc.content.endswith("\n") else "")
+            self.fs.write_note(
+                doc.path,
+                new_content,
+                expected_etag=expected_etag if expected_etag is not None else doc.etag,
+            )
+            self.index.index_file(doc.path)
+            return self.read_board(doc.path)
 
     def move_card(
         self,
@@ -138,39 +139,40 @@ class KanbanEngine:
         target_position: int | None = None,
         expected_etag: str | None = None,
     ) -> dict[str, Any]:
-        doc = self.fs.read_note(rel_path)
-        lines = doc.content.splitlines()
-        src_idx0 = card_line_number - 1
-        if src_idx0 < 0 or src_idx0 >= len(lines):
-            raise ValueError(f"Card line {card_line_number} out of range.")
-        if not KANBAN_TASK_RE.match(lines[src_idx0]):
-            raise ValueError(f"Line {card_line_number} is not a Kanban task card.")
+        with self.fs.write_lock():
+            doc = self.fs.read_note(rel_path)
+            lines = doc.content.splitlines()
+            src_idx0 = card_line_number - 1
+            if src_idx0 < 0 or src_idx0 >= len(lines):
+                raise ValueError(f"Card line {card_line_number} out of range.")
+            if not KANBAN_TASK_RE.match(lines[src_idx0]):
+                raise ValueError(f"Line {card_line_number} is not a Kanban task card.")
 
-        card_raw_line = lines.pop(src_idx0)
-        interim_content = "\n".join(lines) + "\n"
-        columns = self._parse_columns(interim_content)
-        if target_column_index < 0 or target_column_index >= len(columns):
-            raise ValueError(f"Target column index {target_column_index} out of range.")
+            card_raw_line = lines.pop(src_idx0)
+            interim_content = "\n".join(lines) + "\n"
+            columns = self._parse_columns(interim_content)
+            if target_column_index < 0 or target_column_index >= len(columns):
+                raise ValueError(f"Target column index {target_column_index} out of range.")
 
-        target_col = columns[target_column_index]
-        cards = target_col["cards"]
-        if not cards:
-            insert_idx0 = target_col["heading_line"]  # right after `## Heading`
-        elif target_position is None or target_position >= len(cards):
-            insert_idx0 = cards[-1]["line_number"]
-        else:
-            pos = max(0, target_position)
-            insert_idx0 = cards[pos]["line_number"] - 1
+            target_col = columns[target_column_index]
+            cards = target_col["cards"]
+            if not cards:
+                insert_idx0 = target_col["heading_line"]  # right after `## Heading`
+            elif target_position is None or target_position >= len(cards):
+                insert_idx0 = cards[-1]["line_number"]
+            else:
+                pos = max(0, target_position)
+                insert_idx0 = cards[pos]["line_number"] - 1
 
-        lines.insert(insert_idx0, card_raw_line)
-        new_content = "\n".join(lines) + ("\n" if doc.content.endswith("\n") else "")
-        self.fs.write_note(
-            doc.path,
-            new_content,
-            expected_etag=expected_etag if expected_etag is not None else doc.etag,
-        )
-        self.index.index_file(doc.path)
-        return self.read_board(doc.path)
+            lines.insert(insert_idx0, card_raw_line)
+            new_content = "\n".join(lines) + ("\n" if doc.content.endswith("\n") else "")
+            self.fs.write_note(
+                doc.path,
+                new_content,
+                expected_etag=expected_etag if expected_etag is not None else doc.etag,
+            )
+            self.index.index_file(doc.path)
+            return self.read_board(doc.path)
 
     def add_column(
         self,
@@ -182,23 +184,24 @@ class KanbanEngine:
         if not clean_title:
             raise ValueError("Column title cannot be empty.")
 
-        doc = self.fs.read_note(rel_path)
-        lines = doc.content.splitlines()
-        settings_idx0 = next(
-            (i for i, ln in enumerate(lines) if KANBAN_SETTINGS_RE.match(ln.strip())),
-            None,
-        )
-        block = ["", f"## {clean_title}", ""]
-        if settings_idx0 is not None:
-            lines[settings_idx0:settings_idx0] = block
-        else:
-            lines.extend(block)
+        with self.fs.write_lock():
+            doc = self.fs.read_note(rel_path)
+            lines = doc.content.splitlines()
+            settings_idx0 = next(
+                (i for i, ln in enumerate(lines) if KANBAN_SETTINGS_RE.match(ln.strip())),
+                None,
+            )
+            block = ["", f"## {clean_title}", ""]
+            if settings_idx0 is not None:
+                lines[settings_idx0:settings_idx0] = block
+            else:
+                lines.extend(block)
 
-        new_content = "\n".join(lines).rstrip() + "\n"
-        self.fs.write_note(
-            doc.path,
-            new_content,
-            expected_etag=expected_etag if expected_etag is not None else doc.etag,
-        )
-        self.index.index_file(doc.path)
-        return self.read_board(doc.path)
+            new_content = "\n".join(lines).rstrip() + "\n"
+            self.fs.write_note(
+                doc.path,
+                new_content,
+                expected_etag=expected_etag if expected_etag is not None else doc.etag,
+            )
+            self.index.index_file(doc.path)
+            return self.read_board(doc.path)

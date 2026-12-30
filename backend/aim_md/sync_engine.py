@@ -33,7 +33,7 @@ from aim_md.crypto_aimenc1 import (
 from aim_md.markdown_index import MarkdownIndex
 from aim_md.merge_engine import three_way_merge
 from aim_md.sigv4 import EMPTY_PAYLOAD_SHA256, sign_s3_request
-from aim_md.vault_fs import NoteNotFoundError, VaultFS, compute_etag
+from aim_md.vault_fs import NoteNotFoundError, VaultFS, atomic_write_bytes, compute_etag, cross_process_lock
 
 
 HttpFn = Callable[[str, str, dict[str, str], bytes | None], tuple[int, bytes]]
@@ -375,10 +375,11 @@ class SyncEngine:
     ) -> None:
         self.fs = vault_fs
         self.index = markdown_index
-        self.sync_dir = self.fs.root / ".aim-md" / "sync"
+        self.sync_dir = self.index.meta_dir / "sync"
         self.base_dir = self.sync_dir / "base"
         self.state_path = self.sync_dir / "state.json"
         self.config_path = self.sync_dir / "config.json"
+        self._lock_file = self.sync_dir / ".sync.lock"
 
         default_dev = re.sub(r"[^a-zA-Z0-9_-]+", "", device_id or platform.node() or "local").lower() or "local"
         self.device_id = default_dev[:32]
@@ -395,8 +396,7 @@ class SyncEngine:
         return {"device_id": self.device_id, "base_hashes": {}, "last_sync_iso": None, "last_result": None}
 
     def _save_state(self, state: dict[str, Any]) -> None:
-        self.sync_dir.mkdir(parents=True, exist_ok=True)
-        self.state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        atomic_write_bytes(self.state_path, json.dumps(state, indent=2).encode("utf-8"))
 
     def get_sync_status(self) -> dict[str, Any]:
         st = self._load_state()
@@ -423,8 +423,9 @@ class SyncEngine:
             "encrypt_aimenc1": bool(config.get("encrypt_aimenc1", False)),
             "device_id": str(config.get("device_id") or self.device_id),
         }
-        self.sync_dir.mkdir(parents=True, exist_ok=True)
-        self.config_path.write_text(json.dumps(safe_cfg, indent=2), encoding="utf-8")
+        self.fs._ensure_writable()
+        with cross_process_lock(self._lock_file):
+            atomic_write_bytes(self.config_path, json.dumps(safe_cfg, indent=2).encode("utf-8"))
         self.device_id = re.sub(r"[^a-zA-Z0-9_-]+", "", safe_cfg["device_id"]).lower() or self.device_id
         return safe_cfg
 
@@ -517,6 +518,11 @@ class SyncEngine:
         return manifest
 
     def sync_with_peer(self, peer_tx: LanPeerSyncTransport) -> dict[str, Any]:
+        self.fs._ensure_writable()
+        with cross_process_lock(self._lock_file):
+            return self._sync_with_peer_locked(peer_tx)
+
+    def _sync_with_peer_locked(self, peer_tx: LanPeerSyncTransport) -> dict[str, Any]:
         state = self._load_state()
         base_hashes: dict[str, str] = dict(state.get("base_hashes") or {})
         local_files = self.get_local_manifest()
@@ -606,6 +612,16 @@ class SyncEngine:
         return result
 
     def sync_with_transport(
+        self,
+        transport: RemoteBlobTransport,
+        passphrase: str | None = None,
+        pbkdf2_iterations: int = DEFAULT_PBKDF2_ITERATIONS,
+    ) -> dict[str, Any]:
+        self.fs._ensure_writable()
+        with cross_process_lock(self._lock_file):
+            return self._sync_with_transport_locked(transport, passphrase=passphrase, pbkdf2_iterations=pbkdf2_iterations)
+
+    def _sync_with_transport_locked(
         self,
         transport: RemoteBlobTransport,
         passphrase: str | None = None,

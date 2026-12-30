@@ -31,24 +31,21 @@ from aim_md.vault_registry import VaultConfig, VaultRegistry
 def _resolve_vault_context(vault_arg: str | None, read_only_override: bool = False) -> tuple[VaultRegistry, VaultConfig]:
     reg = VaultRegistry()
     if vault_arg:
-        by_id = reg.get_vault(vault_arg)
-        if by_id is not None:
-            return reg, by_id
-        candidate_dir = Path(vault_arg).expanduser()
-        if candidate_dir.exists() and candidate_dir.is_dir():
-            vc = reg.register_vault(
-                name=candidate_dir.resolve().name,
-                path=candidate_dir,
-                read_only=read_only_override,
-            )
+        try:
+            vc = reg.resolve_ephemeral_or_registered(vault_arg, read_only_override=read_only_override)
             return reg, vc
-        raise click.ClickException(f"Vault '{vault_arg}' is neither a registered id nor an existing directory.")
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
 
     active = reg.get_active_vault()
     if active is None:
         raise click.ClickException(
             "No active vault registered. Pass --vault <dir> or run `aim-md vaults add <name> <dir>`."
         )
+    if read_only_override and not active.read_only:
+        from dataclasses import replace
+
+        active = replace(active, read_only=True)
     return reg, active
 
 
@@ -138,11 +135,11 @@ def vaults_use(vault_id: str) -> None:
 def index_cmd(vault_arg: str | None, rebuild: bool, semantic: bool, as_json: bool) -> None:
     """Incrementally index Markdown files into SQLite FTS5 and optional LanceDB."""
     _, vc = _resolve_vault_context(vault_arg)
-    idx = MarkdownIndex(vc.path)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only)
     stats = idx.rebuild() if rebuild else idx.sync_vault()
     semantic_chunks = 0
     if semantic:
-        sem = SemanticSearchEngine(vc.path, idx)
+        sem = SemanticSearchEngine(vc.path, idx, read_only=vc.read_only)
         semantic_chunks = sem.index_vault()
     out = {**stats, "vault_id": vc.id, "semantic_chunks": semantic_chunks}
     if as_json:
@@ -163,9 +160,9 @@ def index_cmd(vault_arg: str | None, rebuild: bool, semantic: bool, as_json: boo
 def search_cmd(query: str, vault_arg: str | None, limit: int, semantic: bool, as_json: bool) -> None:
     """Hybrid LanceDB semantic + SQLite FTS5 search across a vault."""
     _, vc = _resolve_vault_context(vault_arg)
-    idx = MarkdownIndex(vc.path)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only)
     idx.sync_vault()
-    sem = SemanticSearchEngine(vc.path, idx)
+    sem = SemanticSearchEngine(vc.path, idx, read_only=vc.read_only)
     res = sem.search(query, limit=limit, allow_semantic=semantic)
     if as_json:
         click.echo(json.dumps(res, indent=2))
@@ -202,7 +199,7 @@ def read_cmd(rel_path: str, vault_arg: str | None, as_json: bool) -> None:
 def backlinks_cmd(rel_path: str, vault_arg: str | None, as_json: bool) -> None:
     """List incoming [[wikilinks]], outgoing links, and unlinked mentions."""
     _, vc = _resolve_vault_context(vault_arg)
-    idx = MarkdownIndex(vc.path)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only)
     idx.sync_vault()
     payload = idx.get_backlinks(rel_path)
     if as_json:
@@ -229,15 +226,16 @@ def daily_cmd(
     """Open, create from template, or append to a YYYY-MM-DD.md Daily Note."""
     _, vc = _resolve_vault_context(vault_arg)
     fs = VaultFS(vc.path, read_only=vc.read_only)
-    idx = MarkdownIndex(vc.path)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only)
     cal = CalendarEngine(fs, idx, daily_folder=vc.daily_folder, templates_folder=vc.templates_folder)
     try:
         target_date = cal.parse_date(date_str)
-        doc, created = cal.get_or_create_daily_note(target_date, create_if_missing=create)
-        if append_text:
-            sep = "" if doc.content.endswith("\n") else "\n"
-            doc = fs.write_note(doc.path, f"{doc.content}{sep}{append_text}\n", expected_etag=doc.etag)
-            idx.index_file(doc.path)
+        with fs.write_lock():
+            doc, created = cal.get_or_create_daily_note(target_date, create_if_missing=create)
+            if append_text:
+                sep = "" if doc.content.endswith("\n") else "\n"
+                doc = fs.write_note(doc.path, f"{doc.content}{sep}{append_text}\n", expected_etag=doc.etag)
+                idx.index_file(doc.path)
     except Exception as exc:
         raise click.ClickException(str(exc)) from exc
 
@@ -262,7 +260,7 @@ def tasks_cmd(
 ) -> None:
     """List `- [ ]` / `- [x]` Markdown tasks rolled up across a vault."""
     _, vc = _resolve_vault_context(vault_arg)
-    idx = MarkdownIndex(vc.path)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only)
     idx.sync_vault()
     checked = False if status == "open" else (True if status == "done" else None)
     tasks = idx.list_tasks(checked=checked, tag=tag, folder=folder)
@@ -283,7 +281,7 @@ def tasks_cmd(
 def query_cmd(expression: str, vault_arg: str | None, syntax: str, as_json: bool) -> None:
     """Run a zero-JS `aim-query` YAML or Obsidian `dataview` DQL query across a vault."""
     _, vc = _resolve_vault_context(vault_arg)
-    idx = MarkdownIndex(vc.path)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only)
     idx.sync_vault()
     engine = QueryEngine(idx)
     try:
@@ -319,7 +317,7 @@ def sync_group() -> None:
 def sync_status_cmd(vault_arg: str | None, as_json: bool) -> None:
     _, vc = _resolve_vault_context(vault_arg)
     fs = VaultFS(vc.path, read_only=vc.read_only)
-    idx = MarkdownIndex(vc.path)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only)
     engine = SyncEngine(fs, idx)
     status = engine.get_sync_status()
     if as_json:
@@ -358,7 +356,7 @@ def sync_run_cmd(
 ) -> None:
     _, vc = _resolve_vault_context(vault_arg)
     fs = VaultFS(vc.path, read_only=vc.read_only)
-    idx = MarkdownIndex(vc.path)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only)
     engine = SyncEngine(fs, idx)
     passphrase = os.environ.get("AIM_MD_SYNC_PASSPHRASE") if encrypt else None
     if encrypt and not passphrase:
@@ -463,10 +461,11 @@ def publish_cmd(
     as_json: bool,
 ) -> None:
     """Export a vault into a zero-paywall 6-theme static HTML site ($0 Obsidian Publish replacement)."""
-    _, vc = _resolve_vault_context(vault_arg, read_only_override=True)
+    reg, vc = _resolve_vault_context(vault_arg, read_only_override=True)
     fs = VaultFS(vc.path, read_only=True)
-    idx = MarkdownIndex(vc.path)
+    idx = MarkdownIndex(vc.path, read_only=True)
     publisher = PublishEngine(fs, idx)
+    other_roots = [v.root_path for v in reg.list_vaults() if os.path.normcase(v.path) != os.path.normcase(vc.path)]
     try:
         res = publisher.export_site(
             output_dir=output_dir,
@@ -474,6 +473,7 @@ def publish_cmd(
             filter_tag=filter_tag,
             filter_folder=filter_folder,
             default_theme=default_theme,
+            protected_roots=other_roots,
         )
     except Exception as exc:
         raise click.ClickException(str(exc)) from exc
