@@ -21,6 +21,27 @@ from watchdog.observers import Observer
 BLOCKED_DIR_SEGMENTS = frozenset({".git", ".aim-md", ".obsidian", ".trash"})
 HIDDEN_SKIP_DIRS = frozenset({".git", ".aim-md", ".obsidian", ".trash", "node_modules", "__pycache__"})
 ALLOWED_NOTE_EXTENSIONS = frozenset({".md", ".markdown"})
+ALLOWED_SYNC_ATTACHMENT_EXTENSIONS = frozenset({
+    ".m4a",
+    ".mp3",
+    ".wav",
+    ".ogg",
+    ".opus",
+    ".flac",
+    ".aac",
+    ".webm",
+    ".mp4",
+    ".mov",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".svg",
+    ".bmp",
+    ".avif",
+    ".pdf",
+})
 WINDOWS_RESERVED_STEMS = frozenset({
     "con",
     "prn",
@@ -453,6 +474,109 @@ class VaultFS:
                         f"ETag mismatch before delete on {rel_path}",
                         current_etag=current_etag,
                         current_content=existing_bytes.decode("utf-8", errors="replace"),
+                    )
+            target.unlink()
+            return canonical_rel
+
+    @staticmethod
+    def _ensure_sync_attachment_allowed(rel_path: str, resolved: Path, root: Path) -> None:
+        rel_parts = resolved.relative_to(root).parts
+        for part in rel_parts[:-1]:
+            if part.lower() in BLOCKED_DIR_SEGMENTS:
+                raise PathContainmentError(f"Protected internal directory rejected: {rel_path}")
+            if part.startswith(".") and part.lower() != ".props":
+                raise PathContainmentError(f"Hidden dot-directory rejected for sync attachment: {rel_path}")
+        fname = rel_parts[-1]
+        if fname.startswith("."):
+            raise PathContainmentError(f"Hidden dotfile rejected for sync attachment: {rel_path}")
+        ext = resolved.suffix.lower()
+        in_props_dir = any(p.lower() == ".props" for p in rel_parts[:-1])
+        if ext in ALLOWED_SYNC_ATTACHMENT_EXTENSIONS:
+            return
+        if ext == ".json" and in_props_dir:
+            return
+        raise PathContainmentError(f"Unsupported or unsafe sync attachment extension ({ext}): {rel_path}")
+
+    def list_syncable_attachments(self) -> list[str]:
+        seen: set[str] = set()
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            dirnames[:] = sorted(
+                d
+                for d in dirnames
+                if d.lower() not in HIDDEN_SKIP_DIRS and (not d.startswith(".") or d.lower() == ".props")
+            )
+            current_dir = Path(dirpath)
+            for fname in sorted(filenames):
+                if fname.startswith(".") or fname.endswith(".tmp") or fname.endswith("~"):
+                    continue
+                full = Path(os.path.realpath(str(current_dir / fname)))
+                try:
+                    rel_obj = full.relative_to(self.root)
+                except ValueError:
+                    continue
+                if any(seg.lower() in BLOCKED_DIR_SEGMENTS for seg in rel_obj.parts):
+                    continue
+                ext = full.suffix.lower()
+                in_props = any(seg.lower() == ".props" for seg in rel_obj.parts[:-1])
+                if ext in ALLOWED_SYNC_ATTACHMENT_EXTENSIONS or (ext == ".json" and in_props):
+                    seen.add(rel_obj.as_posix())
+        return sorted(seen)
+
+    def read_attachment_bytes(self, rel_path: str) -> bytes:
+        target = self.resolve_safe_path(rel_path, allow_missing=False)
+        self._ensure_sync_attachment_allowed(rel_path, target, self.root)
+        if not target.is_file():
+            raise NoteNotFoundError(f"Attachment not found: {rel_path}")
+        return target.read_bytes()
+
+    def write_attachment_bytes(self, rel_path: str, data: bytes) -> str:
+        self._ensure_writable()
+        target = self.resolve_safe_path(rel_path, allow_missing=True)
+        self._ensure_sync_attachment_allowed(rel_path, target, self.root)
+        with self.write_lock():
+            if target.exists() and target.is_dir():
+                raise PathContainmentError(f"Cannot overwrite directory with attachment: {rel_path}")
+            atomic_write_bytes(target, data)
+            return self.to_rel_posix(target)
+
+    def save_attachment_conflict_copy(self, rel_path: str, data: bytes, device_tag: str = "local") -> str:
+        self._ensure_writable()
+        target = self.resolve_safe_path(rel_path, allow_missing=True)
+        self._ensure_sync_attachment_allowed(rel_path, target, self.root)
+        safe_tag = re.sub(r"[^a-zA-Z0-9_-]+", "", device_tag) or "local"
+        stem = target.stem
+        suffix = target.suffix
+        parent_rel = target.parent.relative_to(self.root).as_posix() if target.parent != self.root else ""
+        with self.write_lock():
+            for _ in range(8):
+                now_utc = datetime.now(timezone.utc)
+                ms = now_utc.microsecond // 1000
+                stamp = f"{now_utc.strftime('%Y%m%dT%H%M%S')}{ms:03d}Z-{uuid.uuid4().hex[:6]}"
+                conflict_name = f"{stem}.conflict-{safe_tag}-{stamp}{suffix}"
+                conflict_rel = f"{parent_rel}/{conflict_name}" if parent_rel else conflict_name
+                conflict_target = self.resolve_safe_path(conflict_rel, allow_missing=True)
+                if not conflict_target.exists():
+                    atomic_write_bytes(conflict_target, data)
+                    return self.to_rel_posix(conflict_target)
+        raise RuntimeError(f"Unable to allocate unique attachment conflict copy path for {rel_path}")
+
+    def delete_attachment(self, rel_path: str, expected_sha256: str | None = None) -> str:
+        self._ensure_writable()
+        with self.write_lock():
+            target = self.resolve_safe_path(rel_path, allow_missing=False)
+            self._ensure_sync_attachment_allowed(rel_path, target, self.root)
+            if not target.is_file():
+                raise NoteNotFoundError(f"Attachment not found: {rel_path}")
+            canonical_rel = self.to_rel_posix(target)
+            norm_expected = normalize_etag(expected_sha256)
+            if norm_expected is not None:
+                existing_bytes = target.read_bytes()
+                current_etag = compute_etag(existing_bytes)
+                if current_etag != norm_expected:
+                    raise ConcurrencyConflictError(
+                        f"ETag mismatch before attachment delete on {rel_path}",
+                        current_etag=current_etag,
+                        current_content=None,
                     )
             target.unlink()
             return canonical_rel

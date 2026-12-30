@@ -34,7 +34,8 @@ HEADER_STRUCT = struct.Struct(">8sBI16s12s")
 HEADER_LEN = HEADER_STRUCT.size  # 41 bytes
 DEFAULT_PBKDF2_ITERATIONS = 210_000
 MIN_PBKDF2_ITERATIONS = 10_000
-MAX_PBKDF2_ITERATIONS = 5_000_000
+MAX_UNTRUSTED_PBKDF2_ITERATIONS = 600_000
+MAX_PBKDF2_ITERATIONS = 600_000
 ENCRYPTED_EXTENSION = ".aimenc"
 
 
@@ -42,10 +43,15 @@ class AIMENC1Error(ValueError):
     """Raised on invalid AIMENC1 header, unsupported parameters, or GCM authentication failure."""
 
 
-def _derive_aes256_key(passphrase: str, salt: bytes, iterations: int) -> bytes:
+def _derive_aes256_key(
+    passphrase: str,
+    salt: bytes,
+    iterations: int,
+    max_iterations: int = MAX_PBKDF2_ITERATIONS,
+) -> bytes:
     if not passphrase or not passphrase.strip():
         raise AIMENC1Error("Passphrase must not be blank.")
-    if iterations < MIN_PBKDF2_ITERATIONS or iterations > MAX_PBKDF2_ITERATIONS:
+    if iterations < MIN_PBKDF2_ITERATIONS or iterations > max_iterations:
         raise AIMENC1Error(f"PBKDF2 iterations out of bounds: {iterations}")
     kdf = PBKDF2HMAC(
         algorithm=hashes.SHA256(),
@@ -69,7 +75,11 @@ def encrypt_bytes(
     return header + ciphertext_and_tag
 
 
-def decrypt_bytes(envelope: bytes, passphrase: str) -> bytes:
+def decrypt_bytes(
+    envelope: bytes,
+    passphrase: str,
+    max_iterations: int = MAX_UNTRUSTED_PBKDF2_ITERATIONS,
+) -> bytes:
     if len(envelope) < HEADER_LEN + 16:
         raise AIMENC1Error("AIMENC1 payload too short to contain header and GCM tag.")
 
@@ -80,7 +90,7 @@ def decrypt_bytes(envelope: bytes, passphrase: str) -> bytes:
     if version != FORMAT_VERSION:
         raise AIMENC1Error(f"Unsupported AIMENC format version: {version}")
 
-    key = _derive_aes256_key(passphrase, salt, iterations)
+    key = _derive_aes256_key(passphrase, salt, iterations, max_iterations=max_iterations)
     try:
         return AESGCM(key).decrypt(iv, envelope[HEADER_LEN:], header)
     except InvalidTag as exc:
@@ -140,13 +150,6 @@ def decrypt_file(
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, dst)
-    except Exception:
-        if dst.exists():
-            try:
-                dst.unlink()
-            except OSError:
-                pass
-        raise
     finally:
         if tmp.exists():
             try:

@@ -45,6 +45,33 @@ def _hunks_overlap(a: _EditHunk, b: _EditHunk) -> bool:
     return max(a.base_start, b.base_start) < min(a.base_end, b.base_end)
 
 
+def _detect_dominant_eol(base_text: str, local_text: str, remote_text: str) -> str:
+    for sample in (local_text, base_text, remote_text):
+        crlf = sample.count("\r\n")
+        lf_only = sample.count("\n") - crlf
+        if crlf > 0 or lf_only > 0:
+            return "\r\n" if crlf >= lf_only and crlf > 0 else "\n"
+    return "\n"
+
+
+def _apply_eol(text: str, eol: str) -> str:
+    if eol == "\r\n":
+        return text.replace("\n", "\r\n")
+    return text
+
+
+def _extend_lines_safe(dest: list[str], chunk: list[str]) -> None:
+    """Appends lines while ensuring a missing trailing newline on the previous hunk never concatenates lines."""
+    if not chunk:
+        return
+    if dest and not dest[-1].endswith("\n"):
+        dest[-1] = f"{dest[-1]}\n"
+    for item in chunk:
+        if dest and not dest[-1].endswith("\n"):
+            dest[-1] = f"{dest[-1]}\n"
+        dest.append(item)
+
+
 def _apply_hunks_on_slice(
     base_lines: list[str],
     span_start: int,
@@ -55,26 +82,27 @@ def _apply_hunks_on_slice(
     cursor = span_start
     for h in hunks:
         if h.base_start > cursor:
-            out.extend(base_lines[cursor : h.base_start])
-        out.extend(h.replacement)
+            _extend_lines_safe(out, base_lines[cursor : h.base_start])
+        _extend_lines_safe(out, h.replacement)
         cursor = h.base_end
     if cursor < span_end:
-        out.extend(base_lines[cursor:span_end])
+        _extend_lines_safe(out, base_lines[cursor:span_end])
     return out
 
 
 def three_way_merge(base_text: str, local_text: str, remote_text: str) -> MergeOutcome:
     """Merges `local_text` and `remote_text` relative to `base_text` without losing bytes."""
+    dominant_eol = _detect_dominant_eol(base_text, local_text, remote_text)
     norm_base = base_text.replace("\r\n", "\n").replace("\r", "\n")
     norm_local = local_text.replace("\r\n", "\n").replace("\r", "\n")
     norm_remote = remote_text.replace("\r\n", "\n").replace("\r", "\n")
 
     if norm_local == norm_remote:
-        return MergeOutcome(merged_text=norm_local, clean=True, conflicts=0)
+        return MergeOutcome(merged_text=_apply_eol(norm_local, dominant_eol), clean=True, conflicts=0)
     if norm_base == norm_local:
-        return MergeOutcome(merged_text=norm_remote, clean=True, conflicts=0)
+        return MergeOutcome(merged_text=_apply_eol(norm_remote, dominant_eol), clean=True, conflicts=0)
     if norm_base == norm_remote:
-        return MergeOutcome(merged_text=norm_local, clean=True, conflicts=0)
+        return MergeOutcome(merged_text=_apply_eol(norm_local, dominant_eol), clean=True, conflicts=0)
 
     base_lines = _normalize_lines(norm_base)
     local_lines = _normalize_lines(norm_local)
@@ -97,8 +125,8 @@ def three_way_merge(base_text: str, local_text: str, remote_text: str) -> MergeO
         ):
             lh = local_hunks[li]
             if lh.base_start > base_cursor:
-                out_lines.extend(base_lines[base_cursor : lh.base_start])
-            out_lines.extend(lh.replacement)
+                _extend_lines_safe(out_lines, base_lines[base_cursor : lh.base_start])
+            _extend_lines_safe(out_lines, lh.replacement)
             base_cursor = lh.base_end
             li += 1
             continue
@@ -109,8 +137,8 @@ def three_way_merge(base_text: str, local_text: str, remote_text: str) -> MergeO
         ):
             rh = remote_hunks[ri]
             if rh.base_start > base_cursor:
-                out_lines.extend(base_lines[base_cursor : rh.base_start])
-            out_lines.extend(rh.replacement)
+                _extend_lines_safe(out_lines, base_lines[base_cursor : rh.base_start])
+            _extend_lines_safe(out_lines, rh.replacement)
             base_cursor = rh.base_end
             ri += 1
             continue
@@ -144,30 +172,24 @@ def three_way_merge(base_text: str, local_text: str, remote_text: str) -> MergeO
                 expanded = True
 
         if span_start > base_cursor:
-            out_lines.extend(base_lines[base_cursor:span_start])
+            _extend_lines_safe(out_lines, base_lines[base_cursor:span_start])
 
         local_slice = _apply_hunks_on_slice(base_lines, span_start, span_end, group_local)
         remote_slice = _apply_hunks_on_slice(base_lines, span_start, span_end, group_remote)
 
-        if local_slice == remote_slice:
-            out_lines.extend(local_slice)
+        norm_l_slice = [ln.rstrip("\n") for ln in local_slice]
+        norm_r_slice = [ln.rstrip("\n") for ln in remote_slice]
+        if norm_l_slice == norm_r_slice:
+            chosen = local_slice if (local_slice and local_slice[-1].endswith("\n")) else remote_slice
+            _extend_lines_safe(out_lines, chosen)
         else:
             conflicts += 1
-            out_lines.append("<<<<<<< LOCAL\n")
-            out_lines.extend(local_slice)
-            if local_slice and not local_slice[-1].endswith("\n"):
-                out_lines.append("\n")
-            out_lines.append("=======\n")
-            out_lines.extend(remote_slice)
-            if remote_slice and not remote_slice[-1].endswith("\n"):
-                out_lines.append("\n")
-            out_lines.append(">>>>>>> REMOTE\n")
 
         base_cursor = span_end
 
     if base_cursor < len(base_lines):
-        out_lines.extend(base_lines[base_cursor:])
+        _extend_lines_safe(out_lines, base_lines[base_cursor:])
 
     if conflicts > 0:
         return MergeOutcome(merged_text=None, clean=False, conflicts=conflicts)
-    return MergeOutcome(merged_text="".join(out_lines), clean=True, conflicts=0)
+    return MergeOutcome(merged_text=_apply_eol("".join(out_lines), dominant_eol), clean=True, conflicts=0)

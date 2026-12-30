@@ -356,21 +356,30 @@ def sync_run_cmd(
 ) -> None:
     _, vc = _resolve_vault_context(vault_arg)
     fs = VaultFS(vc.path, read_only=vc.read_only)
-    idx = MarkdownIndex(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
     engine = SyncEngine(fs, idx)
+    if transport == "git" and encrypt:
+        raise click.ClickException(
+            "AIMENC1 transport encryption is not supported with Git sync; use S3, WebDAV, or Peer sync with --encrypt."
+        )
     passphrase = os.environ.get("AIM_MD_SYNC_PASSPHRASE") if encrypt else None
     if encrypt and not passphrase:
         raise click.ClickException("Set AIM_MD_SYNC_PASSPHRASE environment variable when --encrypt is used.")
 
     try:
         if transport == "git":
-            res = GitSyncTransport(fs.root, remote=git_remote, branch=git_branch).sync(engine.device_id)
+            res = GitSyncTransport(
+                fs.root,
+                remote=git_remote,
+                branch=git_branch,
+                read_only=fs.read_only,
+            ).sync(engine.device_id)
             idx.sync_vault()
         elif transport == "peer":
             if not endpoint or not peer_vault_id:
                 raise click.ClickException("--endpoint and --peer-vault-id are required for peer sync.")
             tx = LanPeerSyncTransport(endpoint, peer_vault_id, auth_token=os.environ.get("AIM_MD_PEER_TOKEN"))
-            res = engine.sync_with_peer(tx)
+            res = engine.sync_with_peer(tx, passphrase=passphrase)
         elif transport == "webdav":
             if not endpoint:
                 raise click.ClickException("--endpoint is required for WebDAV sync.")

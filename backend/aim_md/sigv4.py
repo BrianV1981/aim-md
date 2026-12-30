@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import time
 from datetime import datetime, timezone
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 
 EMPTY_PAYLOAD_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -16,6 +16,31 @@ ALGORITHM = "AWS4-HMAC-SHA256"
 
 def rfc3986_encode(value: str, safe: str = "-_.~") -> str:
     return quote(value.encode("utf-8"), safe=safe)
+
+
+def _canonicalize_uri_path(raw_path: str) -> str:
+    if not raw_path:
+        return "/"
+    # Unquote once first so pre-encoded URLs (`Daily%20Notes`, `%2B`) are never double-encoded (`%2520`)
+    encoded_segments = [rfc3986_encode(unquote(seg)) for seg in raw_path.split("/")]
+    canonical_uri = "/".join(encoded_segments) or "/"
+    if not canonical_uri.startswith("/"):
+        canonical_uri = f"/{canonical_uri}"
+    return canonical_uri
+
+
+def _canonicalize_query_string(raw_query: str) -> str:
+    if not raw_query:
+        return ""
+    pairs: list[tuple[str, str]] = []
+    for token in raw_query.split("&"):
+        if token == "":
+            continue
+        k_raw, _, v_raw = token.partition("=")
+        # `unquote` preserves literal `+` (unlike `parse_qsl`/`unquote_plus`), then `rfc3986_encode` encodes `+` -> `%2B`
+        pairs.append((rfc3986_encode(unquote(k_raw)), rfc3986_encode(unquote(v_raw))))
+    pairs.sort()
+    return "&".join(f"{k}={v}" for k, v in pairs)
 
 
 def _hmac_sha256(key: bytes, msg: str) -> bytes:
@@ -53,16 +78,8 @@ def sign_s3_request(
     )
     host_header = host if default_port else f"{host}:{port}"
 
-    raw_path = parts.path or "/"
-    canonical_uri = "/".join(rfc3986_encode(seg) for seg in raw_path.split("/")) or "/"
-    if not canonical_uri.startswith("/"):
-        canonical_uri = f"/{canonical_uri}"
-
-    query_pairs = sorted(
-        (rfc3986_encode(k), rfc3986_encode(v))
-        for k, v in parse_qsl(parts.query, keep_blank_values=True)
-    )
-    canonical_query = "&".join(f"{k}={v}" for k, v in query_pairs)
+    canonical_uri = _canonicalize_uri_path(parts.path or "/")
+    canonical_query = _canonicalize_query_string(parts.query)
 
     canonical_headers = (
         f"host:{host_header}\n"

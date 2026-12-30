@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from dataclasses import replace
 import hmac
 import html
@@ -26,6 +27,7 @@ from pydantic import BaseModel, Field
 from aim_md import __version__
 from aim_md.ai_assistant import AiVaultAssistant
 from aim_md.calendar_engine import CalendarEngine
+from aim_md.crypto_aimenc1 import AIMENC1Error, MAX_UNTRUSTED_PBKDF2_ITERATIONS, decrypt_bytes, encrypt_bytes
 from aim_md.kanban_engine import KanbanEngine
 from aim_md.markdown_index import MarkdownIndex
 from aim_md.media_bridge import MediaBridge
@@ -46,6 +48,7 @@ from aim_md.vault_fs import (
     ReadOnlyVaultError,
     VaultFS,
     VaultWatcher,
+    compute_etag,
 )
 from aim_md.vault_registry import VaultConfig, VaultRegistry
 
@@ -125,8 +128,20 @@ class MergeDraftRequest(BaseModel):
 
 class PeerPushNoteRequest(BaseModel):
     path: str
-    content: str
+    content: str | None = None
     base_content: str | None = None
+    encrypted: bool = False
+    aimenc1_b64: str | None = None
+    base_aimenc1_b64: str | None = None
+    device_id: str = "peer"
+
+
+class PeerPushAttachmentRequest(BaseModel):
+    path: str
+    encrypted: bool = False
+    data_b64: str | None = None
+    aimenc1_b64: str | None = None
+    sha256: str | None = None
     device_id: str = "peer"
 
 
@@ -464,7 +479,15 @@ def create_app(
         allow_origin_regex=DEFAULT_ALLOWED_ORIGIN_RE.pattern,
         allow_credentials=True,
         allow_methods=["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "If-Match", "Range", "X-Aim-Md-Token", "X-Aim-Ephemeral-Token"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "If-Match",
+            "Range",
+            "X-Aim-Md-Token",
+            "X-Aim-Ephemeral-Token",
+            "X-Aim-Peer-Encrypted",
+        ],
         expose_headers=["ETag", "Content-Range", "Accept-Ranges"],
     )
 
@@ -957,7 +980,12 @@ def create_app(
     @app.put("/api/vaults/{vault_id}/sync/config")
     def update_sync_config(vault_id: str, req: SyncTargetConfigRequest) -> dict[str, Any]:
         rt = get_runtime(vault_id)
-        saved = rt.sync.save_target_config(req.model_dump())
+        try:
+            saved = rt.sync.save_target_config(req.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
         return {"config": saved}
 
     @app.post("/api/vaults/{vault_id}/sync/merge-draft")
@@ -974,25 +1002,51 @@ def create_app(
         except Exception as exc:
             raise _translate_vault_error(exc) from exc
 
+    def _resolve_peer_e2ee_passphrase(want_encrypted: bool) -> str | None:
+        if not want_encrypted:
+            return None
+        pw = os.environ.get("AIM_MD_SYNC_PASSPHRASE", "").strip()
+        if not pw:
+            raise HTTPException(
+                status_code=400,
+                detail="Peer daemon does not have AIM_MD_SYNC_PASSPHRASE configured for AIMENC1 wire encryption.",
+            )
+        return pw
+
     @app.get("/api/vaults/{vault_id}/sync/peer/manifest")
     def peer_manifest(
         vault_id: str,
         authorization: str | None = Header(default=None, alias="Authorization"),
+        peer_encrypted: str | None = Header(default=None, alias="X-Aim-Peer-Encrypted"),
     ) -> dict[str, Any]:
         _verify_peer_auth(authorization)
+        _resolve_peer_e2ee_passphrase(peer_encrypted == "1")
         rt = get_runtime(vault_id)
-        return {"vault_id": vault_id, "files": rt.sync.get_local_manifest()}
+        bundle = rt.sync.get_peer_manifest_bundle()
+        return {"vault_id": vault_id, **bundle}
 
     @app.get("/api/vaults/{vault_id}/sync/peer/note")
     def peer_read_note(
         vault_id: str,
         path: str = Query(...),
         authorization: str | None = Header(default=None, alias="Authorization"),
+        peer_encrypted: str | None = Header(default=None, alias="X-Aim-Peer-Encrypted"),
     ) -> dict[str, Any]:
         _verify_peer_auth(authorization)
+        pw = _resolve_peer_e2ee_passphrase(peer_encrypted == "1")
         rt = get_runtime(vault_id)
         try:
             doc = rt.fs.read_note(path)
+            if pw:
+                enc_b64 = base64.b64encode(encrypt_bytes(doc.content.encode("utf-8"), passphrase=pw)).decode("ascii")
+                return {
+                    "path": doc.path,
+                    "etag": doc.etag,
+                    "mtime_ms": doc.mtime_ms,
+                    "size_bytes": doc.size_bytes,
+                    "encrypted": True,
+                    "aimenc1_b64": enc_b64,
+                }
             return doc.to_dict()
         except Exception as exc:
             raise _translate_vault_error(exc) from exc
@@ -1002,16 +1056,147 @@ def create_app(
         vault_id: str,
         req: PeerPushNoteRequest,
         authorization: str | None = Header(default=None, alias="Authorization"),
+        peer_encrypted: str | None = Header(default=None, alias="X-Aim-Peer-Encrypted"),
+    ) -> dict[str, Any]:
+        _verify_peer_auth(authorization)
+        want_enc = bool(req.encrypted or peer_encrypted == "1")
+        pw = _resolve_peer_e2ee_passphrase(want_enc)
+        rt = get_runtime(vault_id)
+        try:
+            if want_enc:
+                if not req.aimenc1_b64 or req.content is not None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Encrypted peer push must supply aimenc1_b64 and omit plaintext content.",
+                    )
+                content_str = decrypt_bytes(
+                    base64.b64decode(req.aimenc1_b64),
+                    passphrase=pw,  # type: ignore[arg-type]
+                    max_iterations=MAX_UNTRUSTED_PBKDF2_ITERATIONS,
+                ).decode("utf-8", errors="replace")
+                base_str = (
+                    decrypt_bytes(
+                        base64.b64decode(req.base_aimenc1_b64),
+                        passphrase=pw,  # type: ignore[arg-type]
+                        max_iterations=MAX_UNTRUSTED_PBKDF2_ITERATIONS,
+                    ).decode("utf-8", errors="replace")
+                    if req.base_aimenc1_b64
+                    else None
+                )
+            else:
+                if req.content is None:
+                    raise HTTPException(status_code=400, detail="Missing note content.")
+                content_str = req.content
+                base_str = req.base_content
+
+            return rt.sync.merge_offline_draft(
+                rel_path=req.path,
+                draft_content=content_str,
+                base_content=base_str,
+                device_id=req.device_id,
+            )
+        except HTTPException:
+            raise
+        except AIMENC1Error as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.delete("/api/vaults/{vault_id}/sync/peer/note")
+    def peer_delete_note(
+        vault_id: str,
+        path: str = Query(...),
+        expected_etag: str | None = Query(default=None),
+        authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
         _verify_peer_auth(authorization)
         rt = get_runtime(vault_id)
         try:
-            return rt.sync.merge_offline_draft(
-                rel_path=req.path,
-                draft_content=req.content,
-                base_content=req.base_content,
-                device_id=req.device_id,
-            )
+            deleted = rt.sync.record_peer_note_deleted(path, expected_etag=expected_etag)
+            return {"deleted": deleted}
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.get("/api/vaults/{vault_id}/sync/peer/attachment")
+    def peer_read_attachment(
+        vault_id: str,
+        path: str = Query(...),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+        peer_encrypted: str | None = Header(default=None, alias="X-Aim-Peer-Encrypted"),
+    ) -> dict[str, Any]:
+        _verify_peer_auth(authorization)
+        pw = _resolve_peer_e2ee_passphrase(peer_encrypted == "1")
+        rt = get_runtime(vault_id)
+        try:
+            raw = rt.fs.read_attachment_bytes(path)
+            sha = compute_etag(raw)
+            if pw:
+                return {
+                    "path": path,
+                    "sha256": sha,
+                    "encrypted": True,
+                    "aimenc1_b64": base64.b64encode(encrypt_bytes(raw, passphrase=pw)).decode("ascii"),
+                }
+            return {
+                "path": path,
+                "sha256": sha,
+                "encrypted": False,
+                "data_b64": base64.b64encode(raw).decode("ascii"),
+            }
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.put("/api/vaults/{vault_id}/sync/peer/attachment")
+    def peer_push_attachment(
+        vault_id: str,
+        req: PeerPushAttachmentRequest,
+        authorization: str | None = Header(default=None, alias="Authorization"),
+        peer_encrypted: str | None = Header(default=None, alias="X-Aim-Peer-Encrypted"),
+    ) -> dict[str, Any]:
+        _verify_peer_auth(authorization)
+        want_enc = bool(req.encrypted or peer_encrypted == "1")
+        pw = _resolve_peer_e2ee_passphrase(want_enc)
+        rt = get_runtime(vault_id)
+        try:
+            if want_enc:
+                if not req.aimenc1_b64 or req.data_b64 is not None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Encrypted peer attachment push must supply aimenc1_b64 and omit data_b64.",
+                    )
+                raw = decrypt_bytes(
+                    base64.b64decode(req.aimenc1_b64),
+                    passphrase=pw,  # type: ignore[arg-type]
+                    max_iterations=MAX_UNTRUSTED_PBKDF2_ITERATIONS,
+                )
+            else:
+                if not req.data_b64:
+                    raise HTTPException(status_code=400, detail="Missing attachment data_b64.")
+                raw = base64.b64decode(req.data_b64)
+            actual_sha = compute_etag(raw)
+            if req.sha256 and actual_sha != req.sha256.strip().lower():
+                raise HTTPException(status_code=400, detail="Attachment SHA-256 integrity mismatch.")
+            written = rt.fs.write_attachment_bytes(req.path, raw)
+            return {"path": written, "sha256": actual_sha}
+        except HTTPException:
+            raise
+        except AIMENC1Error as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.delete("/api/vaults/{vault_id}/sync/peer/attachment")
+    def peer_delete_attachment(
+        vault_id: str,
+        path: str = Query(...),
+        expected_sha256: str | None = Query(default=None),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        _verify_peer_auth(authorization)
+        rt = get_runtime(vault_id)
+        try:
+            deleted = rt.sync.record_peer_attachment_deleted(path, expected_sha256=expected_sha256)
+            return {"deleted": deleted}
         except Exception as exc:
             raise _translate_vault_error(exc) from exc
 
@@ -1024,6 +1209,11 @@ def create_app(
         endpoint = (req.endpoint if req.endpoint is not None else saved_endpoint).strip()
         allow_env_creds = (not req.endpoint) or _same_http_origin(req.endpoint, saved_endpoint)
         encrypt_flag = req.encrypt_aimenc1 if req.encrypt_aimenc1 is not None else bool(cfg.get("encrypt_aimenc1"))
+        if transport_kind == "git" and encrypt_flag:
+            raise HTTPException(
+                status_code=400,
+                detail="AIMENC1 transport encryption is not supported with Git sync; use S3, WebDAV, or Peer sync.",
+            )
         passphrase = req.passphrase or (os.environ.get("AIM_MD_SYNC_PASSPHRASE") if allow_env_creds else None) or None
         if encrypt_flag and not passphrase:
             raise HTTPException(status_code=400, detail="AIMENC1 encryption enabled; passphrase required.")
@@ -1031,10 +1221,12 @@ def create_app(
 
         try:
             if transport_kind == "git":
+                rt.fs._ensure_writable()
                 git_tx = GitSyncTransport(
                     rt.fs.root,
                     remote=req.git_remote or cfg.get("git_remote") or "origin",
                     branch=req.git_branch or cfg.get("git_branch") or "main",
+                    read_only=rt.fs.read_only,
                 )
                 res = git_tx.sync(device_id=rt.sync.device_id)
                 rt.index.sync_vault()
@@ -1046,7 +1238,7 @@ def create_app(
                     raise ValueError("Peer sync requires both endpoint URL and peer_vault_id.")
                 token = req.auth_token or (os.environ.get("AIM_MD_PEER_TOKEN") if allow_env_creds else None) or None
                 peer_tx = LanPeerSyncTransport(peer_url=endpoint, peer_vault_id=peer_vid, auth_token=token)
-                return rt.sync.sync_with_peer(peer_tx)
+                return rt.sync.sync_with_peer(peer_tx, passphrase=effective_passphrase)
 
             if transport_kind == "webdav":
                 if not endpoint:
@@ -1082,6 +1274,8 @@ def create_app(
                 }
 
             raise ValueError(f"Unsupported sync transport: {transport_kind}")
+        except ReadOnlyVaultError as exc:
+            raise _translate_vault_error(exc) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
