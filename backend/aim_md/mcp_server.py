@@ -13,6 +13,7 @@ from typing import Any, Literal
 from fastmcp import FastMCP
 
 from aim_md.calendar_engine import CalendarEngine
+from aim_md.canvas_engine import CanvasEngine
 from aim_md.markdown_index import MarkdownIndex
 from aim_md.query_engine import QueryEngine
 from aim_md.semantic_search import SemanticSearchEngine
@@ -184,6 +185,68 @@ class McpVaultService:
         vc, _, idx = self._bundle(vault_id)
         return {"vault_id": vc.id, **idx.get_backlinks(path)}
 
+    def vault_periodic_rollup(
+        self,
+        kind: str = "weekly",
+        period: str = "current",
+        refresh_rollup: bool = True,
+        append_text: str | None = None,
+        vault_id: str | None = None,
+    ) -> dict[str, Any]:
+        vc, fs, idx = self._bundle(vault_id)
+        cal = CalendarEngine(fs, idx, daily_folder=vc.daily_folder, templates_folder=vc.templates_folder)
+        norm_kind = (kind or "").strip().lower()
+        if norm_kind == "weekly":
+            doc, created, rollup = cal.get_or_create_weekly_note(
+                period,
+                create_if_missing=True,
+                refresh_rollup=refresh_rollup,
+            )
+        elif norm_kind == "monthly":
+            doc, created, rollup = cal.get_or_create_monthly_note(
+                period,
+                create_if_missing=True,
+                refresh_rollup=refresh_rollup,
+            )
+        else:
+            raise ValueError(f"Unsupported periodic kind {kind!r}; expected 'weekly' or 'monthly'.")
+
+        if append_text and append_text.strip():
+            with fs.write_lock():
+                clean_append = append_text.rstrip("\r\n")
+                sep = "" if doc.content.endswith("\n") else "\n"
+                doc = fs.write_note(doc.path, f"{doc.content}{sep}{clean_append}\n", expected_etag=doc.etag)
+                idx.index_file(doc.path)
+
+        return {"vault_id": vc.id, "created": created, "rollup": rollup, **doc.to_dict()}
+
+    def vault_canvas_list(self, vault_id: str | None = None) -> dict[str, Any]:
+        vc, fs, idx = self._bundle(vault_id)
+        canvases = CanvasEngine(fs, idx).list_canvases()
+        return {"vault_id": vc.id, "count": len(canvases), "canvases": canvases}
+
+    def vault_canvas_read(self, path: str, vault_id: str | None = None) -> dict[str, Any]:
+        vc, fs, idx = self._bundle(vault_id)
+        return {"vault_id": vc.id, **CanvasEngine(fs, idx).read_canvas(path)}
+
+    def vault_canvas_write(
+        self,
+        path: str,
+        nodes: list[dict[str, Any]],
+        edges: list[dict[str, Any]] | None = None,
+        expected_etag: str | None = None,
+        create_only: bool = False,
+        vault_id: str | None = None,
+    ) -> dict[str, Any]:
+        vc, fs, idx = self._bundle(vault_id)
+        saved = CanvasEngine(fs, idx).write_canvas(
+            path,
+            {"nodes": nodes, "edges": edges or []},
+            expected_etag=expected_etag,
+            create_only=create_only,
+        )
+        return {"vault_id": vc.id, **saved}
+
 
 def build_mcp_server(
     config_path: Path | str | None = None,
@@ -266,6 +329,52 @@ def build_mcp_server(
     def vault_backlinks(path: str, vault_id: str | None = None) -> dict[str, Any]:
         """Retrieve incoming `[[wikilinks]]`, outgoing links, and unlinked mentions for a note."""
         return service.vault_backlinks(path=path, vault_id=vault_id)
+
+    @mcp.tool()
+    def vault_periodic_rollup(
+        kind: Literal["weekly", "monthly"] = "weekly",
+        period: str = "current",
+        refresh_rollup: bool = True,
+        append_text: str | None = None,
+        vault_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Create or refresh a Weekly (`YYYY-Www.md`) or Monthly (`YYYY-MM.md`) Periodic Note with automated Daily Note rollups."""
+        return service.vault_periodic_rollup(
+            kind=kind,
+            period=period,
+            refresh_rollup=refresh_rollup,
+            append_text=append_text,
+            vault_id=vault_id,
+        )
+
+    @mcp.tool()
+    def vault_canvas_list(vault_id: str | None = None) -> dict[str, Any]:
+        """List all JSON Canvas 1.0 (`.canvas`) visual boards in a vault."""
+        return service.vault_canvas_list(vault_id=vault_id)
+
+    @mcp.tool()
+    def vault_canvas_read(path: str, vault_id: str | None = None) -> dict[str, Any]:
+        """Read a JSON Canvas 1.0 (`.canvas`) visual board, returning nodes, edges, ETag, and resolved note previews."""
+        return service.vault_canvas_read(path=path, vault_id=vault_id)
+
+    @mcp.tool()
+    def vault_canvas_write(
+        path: str,
+        nodes: list[dict[str, Any]],
+        edges: list[dict[str, Any]] | None = None,
+        expected_etag: str | None = None,
+        create_only: bool = False,
+        vault_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Atomically create or update a JSON Canvas 1.0 (`.canvas`) visual board with SHA-256 ETag concurrency."""
+        return service.vault_canvas_write(
+            path=path,
+            nodes=nodes,
+            edges=edges,
+            expected_etag=expected_etag,
+            create_only=create_only,
+            vault_id=vault_id,
+        )
 
     return mcp, service
 

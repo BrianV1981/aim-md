@@ -8,11 +8,29 @@ Obsidian popularised local Markdown vaults, then locked cross-device sync and st
 
 **`aim-md`** keeps 100% drop-in compatibility with plain `.md` vaults (including existing Obsidian vaults, `aim-calendar` `YYYY-MM-DD.md` Daily Notes, and project `memory-wiki/` folders) and bakes the empirically highest-demand workflows natively into core:
 
-1. **CodeMirror 6 Live-Preview Editor + 100% Vault Fidelity:** `[[wikilinks]]`, `![[embeds]]` (media + note transclusion), YAML frontmatter, `#tags`, `> [!NOTE]` callouts, GFM tables, and interactive `- [ ]` checkboxes on plain UTF-8 `.md` files with atomic SHA-256 ETag concurrency (`409 Conflict` protection + conflict-copy helper), self-hosted air-gapped `.woff2` typography (zero Google Fonts CDN pings), and zero proprietary database lock-in.
-2. **Native Dataview Queries, Global Task Rollup & Markdown Kanban:** Render live `aim-query` YAML and Obsidian `dataview` (`TABLE`, `LIST`, `TASK`) blocks with zero JS plugins, filter/toggle tasks across your entire vault, and drag/move cards on standard `## Column` / `- [ ] Card` Markdown Kanban boards.
+1. **CodeMirror 6 Live-Preview Editor, JSON `.canvas` Visual Boards & 100% Vault Fidelity:** `[[wikilinks]]`, `![[embeds]]` (media, note transclusion, and interactive `.canvas` boards), YAML frontmatter, `#tags`, `> [!NOTE]` callouts, interactive GFM tables with **visual grid editing, column sorting, and zero-`eval()` spreadsheet formulas** (`=SUM`, `=AVG`, `=MIN`, `=MAX`, `=COUNT`, `=ROUND`, `=B1*C1`), **JSON Canvas 1.0 (`.canvas`)** infinite pan/zoom architecture boards, and `- [ ]` checkboxes on plain UTF-8 files with atomic SHA-256 ETag concurrency (`409 Conflict` protection + conflict-copy helper) and self-hosted air-gapped `.woff2` typography.
+2. **Calendar Daily, Weekly & Monthly Periodic Rollups + Native Dataview & Kanban:** First-class `YYYY-MM-DD.md` Daily Notes plus **ISO-8601 Weekly (`YYYY-Www.md`) and Monthly (`YYYY-MM.md`) Periodic Notes** with idempotent `<!-- aim-rollup:start/end -->` task/link/tag aggregation, zero-JS `aim-query` YAML and Obsidian `dataview` (`TABLE`, `LIST`, `TASK`) blocks, vault-wide task rollups, and `## Column` / `- [ ] Card` Markdown Kanban boards.
 3. **Native A.I.M. Ecosystem Media Bridge:** Inline HTTP byte-range (`206 Partial Content`) playback of `aim-recorder` (`.m4a`/`.ogg`/`.opus`/`.flac`/`.mp3`/`.wav`) recordings with clickable Schema v2.1 `.props/<stem>.json` timestamp bookmarks, `.props/media/*.jpg` evidence photos, SHA-256 provenance chain verification, GPS geotag pills, and `aim-mobile-backup` MMS photo strips.
-4. **Zero-Paywall Multi-Device Sync & Free Static Site Publisher (`$0` Forever):** Built-in **LAN / Tailscale Direct Peer Sync**, **WebDAV**, **S3 / Cloudflare R2 / Backblaze B2** (pure-Python AWS SigV4), and **Git** sync transports with deterministic **`diff3` 3-way line merging**, mobile PWA **IndexedDB offline draft queue**, optional **`AIMENC1` AES-256-GCM** E2EE, plus **`aim-md publish`** 6-theme static HTML site export replacing `$8/mo` Obsidian Publish.
-5. **AI-Native Human + Agent Shared Brain (`v0.4.0`):** Built-in **LanceDB hybrid semantic + SQLite FTS5 search**, containment-guarded **`aim-md-mcp` stdio MCP server** (8 tools for Antigravity, Claude Code, Codex, OpenCode, Grok, DSH), and **Zero-Trust AI Vault Copilot** (`Ollama` / `aim-vault` capability proxy leases / OS Keyring — zero plaintext `.env` sprawl) with offline extractive fallback.
+4. **Zero-Paywall Multi-Device E2EE Sync (`aimpair1:` QR + OS Keyring) & Free Static Site Publisher (`$0` Forever):** Effortless 1-click **`aimpair1:` + offline SVG QR pairing**, OS Keyring credential storage, background Auto-Sync, and **LAN / Tailscale Direct Peer**, **WebDAV**, **S3 / Cloudflare R2 / Backblaze B2** (pure-Python AWS SigV4), and **Git** sync transports with **`diff3` 3-way line merging**, PWA **IndexedDB offline draft queue**, optional **`AIMENC1` AES-256-GCM** E2EE, plus **`aim-md publish`** 6-theme static HTML site export replacing `$8/mo` Obsidian Publish.
+5. **AI-Native Human + Agent Shared Brain:** Built-in **LanceDB hybrid semantic + SQLite FTS5 search**, containment-guarded **`aim-md-mcp` stdio MCP server** (12 tools for Antigravity, Claude Code, Codex, OpenCode, Grok, DSH), and **Zero-Trust AI Vault Copilot** (`Ollama` / `aim-vault` capability proxy leases / OS Keyring — zero plaintext `.env` sprawl) with offline extractive fallback.
+
+---
+
+## Competitor & Open-Source Comparison Matrix
+
+`aim-md` treats Obsidian's public `12,353`-plugin download telemetry as empirical product research — baking the highest-demand workflows natively into audited core code while refusing unsandboxed third-party JavaScript execution and subscription paywalls:
+
+| Capability | **`aim-md`** | **Obsidian** | **Logseq** | **Joplin** | **SilverBullet** | **Anytype / AppFlowy** |
+|---|---|---|---|---|---|---|
+| **License** | **Apache-2.0 (100% FOSS)** | Closed-source proprietary | AGPL-3.0 | AGPL-3.0 | MIT | Source-avail / AGPL-3.0 |
+| **On-Disk Source of Truth** | **Plain `.md` + `.canvas` folders** (100% Obsidian drop-in) | Plain `.md` + `.canvas` folders | Outliner bullets / migrating to DB | **SQLite DB + UUID blobs** | Plain `.md` folders (server-centric) | **Proprietary CRDT / Object DB** |
+| **Multi-Device E2EE Sync** | **`$0` built-in** (1-click QR `aimpair1:`, Tailscale/LAN, S3/R2, WebDAV, Git + `AIMENC1` AES-256-GCM + OS Keyring + Auto-Sync) | **`$4–$5/mo` paywall** (or fragile 3rd-party plugins) | Paid Sync / manual Git | Paid Joplin Cloud or manual S3/WebDAV | Self-hosted server only | Capped free tier, paid cloud upsell |
+| **Static Web Publishing** | **`$0` built-in** (`aim-md publish`, 6 themes, XSS-safe search & graph) | **`$8–$10/mo` paywall** | Manual CI export | None native | Public server exposure | Limited shared pages |
+| **Calendar, Weekly/Monthly Rollups, Dataview, Kanban, Tables & `.canvas`** | **All native in core** (`YYYY-MM-DD`/`YYYY-Www`/`YYYY-MM` rollups, `dataview` DQL, Kanban, GFM visual tables + `=SUM` formulas, `.canvas` boards) | Requires 6–10 community JS plugins (`Dataview`, `Templater`, `Tasks`, `Calendar`, `Periodic Notes`, `Kanban`, `Advanced Tables`) | Built-in queries, weak prose/tables | Requires plugins | Lua/SpaceScript queries, no `.canvas` | Block databases (non-Markdown) |
+| **Plugin Security Posture** | **Zero unsandboxed JS** (sandboxed CLI & stdio MCP only) | **Unrestricted Node.js `fs` & network** per plugin | Unrestricted JS plugins | Sandboxed iframe plugins | Lua / JS plugs | Custom extensions |
+| **Human + AI Agent Shared Brain** | **Native CLI + `aim-md-mcp` (12 tools) + LanceDB vectors + OS file locks/ETags + `aim-vault`** | Community plugins (`Copilot`) + `.env` API key sprawl | Community plugins | Basic REST clipper API | HTTP API, no native MCP/vectors | Cloud AI subscription upsell |
+| **Field Audio & Provenance** | **Native `aim-recorder` v2.1** (`206` byte-range seek, bookmarks, photos, GPS, SHA-256 chain) | None | None | Attachment link only | None | Basic audio block |
+| **Desktop & Mobile Footprint** | **~10 MB Tauri v2 + Air-Gapped Offline PWA** | ~250+ MB Electron + Store apps | ~300+ MB Electron | ~250+ MB Electron | Browser PWA only | ~250+ MB Electron / Flutter |
 
 ---
 
@@ -86,7 +104,7 @@ Register `aim-md-mcp` (`aim-md-mcp.cmd` on Windows or `./aim-md-mcp` on POSIX, o
   }
 }
 ```
-Exposed tools: `vault_list`, `vault_search`, `vault_read`, `vault_write`, `vault_daily_append`, `vault_query`, `vault_query_tasks`, `vault_backlinks` (pass `--read-only` to enforce strict process-wide read-only containment).
+Exposed tools: `vault_list`, `vault_search`, `vault_read`, `vault_write`, `vault_daily_append`, `vault_periodic_rollup`, `vault_query`, `vault_query_tasks`, `vault_backlinks`, `vault_canvas_list`, `vault_canvas_read`, `vault_canvas_write` (pass `--read-only` to enforce strict process-wide read-only containment).
 
 ### 4. Harness-Agnostic CLI (`aim-md`)
 Every core capability works directly from shell scripts and terminal pipelines (`--config <path>` overrides `aim-md.yaml` globally or per subcommand):
@@ -110,6 +128,16 @@ echo "- [ ] Appended from stdin pipeline" | ./aim-md write "Projects/Roadmap.md"
 ./aim-md tasks --status open --tag roadmap --vault ~/Notes
 ./aim-md backlinks "Projects/Roadmap.md" --vault ~/Notes
 ./aim-md daily today --vault ~/Notes --append "- [ ] Captured from terminal"
+
+# Weekly (YYYY-Www.md) & Monthly (YYYY-MM.md) Periodic Notes & Automated Rollups
+./aim-md periodic weekly 2026-W53 --vault ~/Notes --refresh-rollup
+./aim-md periodic monthly 2026-12 --vault ~/Notes --refresh-rollup --json
+
+# Open JSON Canvas 1.0 (.canvas) Visual Boards & GFM Spreadsheet Table Formulas
+./aim-md canvas create "Boards/SystemMap.canvas" --vault ~/Notes
+./aim-md canvas add-node "Boards/SystemMap.canvas" --type file --file "Projects/Roadmap.md" --vault ~/Notes
+./aim-md table format "Finance/Budget.md" --vault ~/Notes
+./aim-md table sort "Finance/Budget.md" --table 0 --col 3 --desc --vault ~/Notes
 
 # Zero-Paywall Multi-Device Sync, 1-Click Device Pairing & AIMENC1 Encryption
 ./aim-md sync status --vault ~/Notes

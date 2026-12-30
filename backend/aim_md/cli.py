@@ -12,6 +12,7 @@ import uvicorn
 
 from aim_md import __version__
 from aim_md.calendar_engine import CalendarEngine
+from aim_md.canvas_engine import CanvasEngine
 from aim_md.crypto_aimenc1 import decrypt_file, encrypt_file
 from aim_md.main import create_app
 from aim_md.markdown_index import MarkdownIndex
@@ -19,6 +20,7 @@ from aim_md.mcp_server import build_mcp_server
 from aim_md.publish_engine import PublishEngine
 from aim_md.query_engine import QueryEngine
 from aim_md.semantic_search import SemanticSearchEngine
+from aim_md.table_engine import GfmTableEngine
 from aim_md.sync_engine import (
     GitSyncTransport,
     LanPeerSyncTransport,
@@ -846,6 +848,365 @@ def publish_cmd(
         click.echo(
             f"[publish] Exported {res['exported_notes']} notes -> {res['index_html']}"
         )
+
+
+@cli.group("periodic")
+def periodic_group() -> None:
+    """Manage Weekly (`YYYY-Www.md`) and Monthly (`YYYY-MM.md`) Periodic Notes & automated rollups."""
+
+
+@periodic_group.command("weekly")
+@click.argument("period_spec", default="this-week")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
+@click.option("--refresh-rollup", is_flag=True, default=False, help="Refresh automated rollup block in-place.")
+@click.option("--append", "append_text", default=None, help="Atomically append a line or task to the weekly note.")
+@click.option("--no-create", is_flag=True, default=False)
+@click.option("--json", "as_json", is_flag=True, default=False)
+def periodic_weekly_cmd(
+    period_spec: str,
+    vault_arg: str | None,
+    config_path: str | None,
+    refresh_rollup: bool,
+    append_text: str | None,
+    no_create: bool,
+    as_json: bool,
+) -> None:
+    """Open, create, or refresh an ISO-8601 Weekly (`YYYY-Www.md`) Periodic Note."""
+    _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
+    idx.sync_vault()
+    cal = CalendarEngine(fs, idx, daily_folder=vc.daily_folder, templates_folder=vc.templates_folder)
+    try:
+        doc, created, rollup = cal.get_or_create_weekly_note(
+            period_spec,
+            create_if_missing=not no_create,
+            refresh_rollup=refresh_rollup,
+        )
+        if append_text:
+            clean_append = append_text.rstrip("\r\n")
+            sep = "" if doc.content.endswith("\n") else "\n"
+            doc = fs.write_note(doc.path, f"{doc.content}{sep}{clean_append}\n", expected_etag=doc.etag)
+            idx.index_file(doc.path)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        click.echo(json.dumps({"created": created, "rollup": rollup, **doc.to_dict()}, indent=2))
+    else:
+        sys.stdout.write(doc.content)
+
+
+@periodic_group.command("monthly")
+@click.argument("period_spec", default="this-month")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
+@click.option("--refresh-rollup", is_flag=True, default=False, help="Refresh automated rollup block in-place.")
+@click.option("--append", "append_text", default=None, help="Atomically append a line or task to the monthly note.")
+@click.option("--no-create", is_flag=True, default=False)
+@click.option("--json", "as_json", is_flag=True, default=False)
+def periodic_monthly_cmd(
+    period_spec: str,
+    vault_arg: str | None,
+    config_path: str | None,
+    refresh_rollup: bool,
+    append_text: str | None,
+    no_create: bool,
+    as_json: bool,
+) -> None:
+    """Open, create, or refresh a Monthly (`YYYY-MM.md`) Periodic Note."""
+    _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
+    idx.sync_vault()
+    cal = CalendarEngine(fs, idx, daily_folder=vc.daily_folder, templates_folder=vc.templates_folder)
+    try:
+        doc, created, rollup = cal.get_or_create_monthly_note(
+            period_spec,
+            create_if_missing=not no_create,
+            refresh_rollup=refresh_rollup,
+        )
+        if append_text:
+            clean_append = append_text.rstrip("\r\n")
+            sep = "" if doc.content.endswith("\n") else "\n"
+            doc = fs.write_note(doc.path, f"{doc.content}{sep}{clean_append}\n", expected_etag=doc.etag)
+            idx.index_file(doc.path)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    if as_json:
+        click.echo(json.dumps({"created": created, "rollup": rollup, **doc.to_dict()}, indent=2))
+    else:
+        sys.stdout.write(doc.content)
+
+
+@cli.group("canvas")
+def canvas_group() -> None:
+    """Create, inspect, and edit open JSON Canvas 1.0 (`.canvas`) visual boards."""
+
+
+@canvas_group.command("list")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
+@click.option("--json", "as_json", is_flag=True, default=False)
+def canvas_list_cmd(vault_arg: str | None, config_path: str | None, as_json: bool) -> None:
+    """List all `.canvas` visual boards in a vault."""
+    _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
+    items = CanvasEngine(fs, idx).list_canvases()
+    if as_json:
+        click.echo(json.dumps({"canvases": items}, indent=2))
+    else:
+        for item in items:
+            click.echo(f"{item['path']}  ({item['node_count']} nodes, {item['edge_count']} edges)")
+
+
+@canvas_group.command("read")
+@click.argument("canvas_path")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
+def canvas_read_cmd(canvas_path: str, vault_arg: str | None, config_path: str | None) -> None:
+    """Read a `.canvas` board as normalized JSON."""
+    _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
+    try:
+        board = CanvasEngine(fs, idx).read_canvas(canvas_path)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(board, indent=2))
+
+
+@canvas_group.command("create")
+@click.argument("canvas_path")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
+@click.option("--json", "as_json", is_flag=True, default=False)
+def canvas_create_cmd(canvas_path: str, vault_arg: str | None, config_path: str | None, as_json: bool) -> None:
+    """Create a new empty `.canvas` visual board."""
+    _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
+    rel = canvas_path if canvas_path.lower().endswith(".canvas") else f"{canvas_path}.canvas"
+    try:
+        board = CanvasEngine(fs, idx).write_canvas(rel, {"nodes": [], "edges": []}, create_only=True)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    if as_json:
+        click.echo(json.dumps(board, indent=2))
+    else:
+        click.echo(f"Created canvas -> {board['path']}")
+
+
+@canvas_group.command("add-node")
+@click.argument("canvas_path")
+@click.option("--type", "node_type", type=click.Choice(["text", "file", "link", "group"]), default="text", show_default=True)
+@click.option("--id", "node_id", default=None)
+@click.option("--text", "text_val", default="")
+@click.option("--file", "file_val", default=None)
+@click.option("--url", "url_val", default=None)
+@click.option("--label", "label_val", default=None)
+@click.option("--x", "x_pos", type=int, default=0, show_default=True)
+@click.option("--y", "y_pos", type=int, default=0, show_default=True)
+@click.option("--width", type=int, default=260, show_default=True)
+@click.option("--height", type=int, default=140, show_default=True)
+@click.option("--color", default=None)
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
+@click.option("--json", "as_json", is_flag=True, default=False)
+def canvas_add_node_cmd(
+    canvas_path: str,
+    node_type: str,
+    node_id: str | None,
+    text_val: str,
+    file_val: str | None,
+    url_val: str | None,
+    label_val: str | None,
+    x_pos: int,
+    y_pos: int,
+    width: int,
+    height: int,
+    color: str | None,
+    vault_arg: str | None,
+    config_path: str | None,
+    as_json: bool,
+) -> None:
+    """Add a `text`, `file`, `link`, or `group` node to a `.canvas` board (creating the board if missing)."""
+    _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
+    rel = canvas_path if canvas_path.lower().endswith(".canvas") else f"{canvas_path}.canvas"
+    spec: dict[str, object] = {
+        "type": node_type,
+        "x": x_pos,
+        "y": y_pos,
+        "width": width,
+        "height": height,
+    }
+    if node_id:
+        spec["id"] = node_id
+    if color:
+        spec["color"] = color
+    if node_type == "text":
+        spec["text"] = text_val
+    elif node_type == "file":
+        spec["file"] = file_val or ""
+    elif node_type == "link":
+        spec["url"] = url_val or ""
+    elif node_type == "group":
+        spec["label"] = label_val or ""
+    try:
+        board, created_id = CanvasEngine(fs, idx).add_node(rel, spec)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    if as_json:
+        click.echo(json.dumps({"node_id": created_id, "canvas": board}, indent=2))
+    else:
+        click.echo(created_id)
+
+
+@canvas_group.command("connect")
+@click.argument("canvas_path")
+@click.option("--from", "from_node", required=True)
+@click.option("--to", "to_node", required=True)
+@click.option("--from-side", type=click.Choice(["top", "right", "bottom", "left"]), default="right")
+@click.option("--to-side", type=click.Choice(["top", "right", "bottom", "left"]), default="left")
+@click.option("--label", default=None)
+@click.option("--color", default=None)
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
+@click.option("--json", "as_json", is_flag=True, default=False)
+def canvas_connect_cmd(
+    canvas_path: str,
+    from_node: str,
+    to_node: str,
+    from_side: str,
+    to_side: str,
+    label: str | None,
+    color: str | None,
+    vault_arg: str | None,
+    config_path: str | None,
+    as_json: bool,
+) -> None:
+    """Connect two nodes on a `.canvas` visual board with a directed edge."""
+    _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
+    rel = canvas_path if canvas_path.lower().endswith(".canvas") else f"{canvas_path}.canvas"
+    edge_spec: dict[str, object] = {
+        "fromNode": from_node,
+        "toNode": to_node,
+        "fromSide": from_side,
+        "toSide": to_side,
+        "toEnd": "arrow",
+    }
+    if label:
+        edge_spec["label"] = label
+    if color:
+        edge_spec["color"] = color
+    try:
+        board, edge_id = CanvasEngine(fs, idx).add_edge(rel, edge_spec)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    if as_json:
+        click.echo(json.dumps({"edge_id": edge_id, "canvas": board}, indent=2))
+    else:
+        click.echo(edge_id)
+
+
+@cli.group("table")
+def table_group() -> None:
+    """Format, sort, and evaluate spreadsheet formulas on GFM Markdown tables."""
+
+
+@table_group.command("list")
+@click.argument("note_path")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
+@click.option("--json", "as_json", is_flag=True, default=False)
+def table_list_cmd(note_path: str, vault_arg: str | None, config_path: str | None, as_json: bool) -> None:
+    """Inspect all GFM tables inside a Markdown note."""
+    _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
+    try:
+        info = GfmTableEngine(fs, idx).list_tables_in_note(note_path)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    if as_json:
+        click.echo(json.dumps(info, indent=2))
+    else:
+        for t in info["tables"]:
+            click.echo(
+                f"[table #{t['table_index']}] lines {t['start_line']}-{t['end_line']}: "
+                f"{len(t['headers'])} cols x {len(t['rows'])} rows ({', '.join(t['headers'])})"
+            )
+
+
+@table_group.command("format")
+@click.argument("note_path")
+@click.option("--no-eval", is_flag=True, default=False, help="Format pipe padding without recalculating cell formulas.")
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
+@click.option("--json", "as_json", is_flag=True, default=False)
+def table_format_cmd(
+    note_path: str,
+    no_eval: bool,
+    vault_arg: str | None,
+    config_path: str | None,
+    as_json: bool,
+) -> None:
+    """Auto-align GFM pipes and recalculate `=SUM`/`=AVG`/`=MIN`/`=MAX`/`=COUNT` formulas across a note."""
+    _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
+    try:
+        res = GfmTableEngine(fs, idx).format_all_tables_in_note(note_path, evaluate_formulas=not no_eval)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    if as_json:
+        click.echo(json.dumps(res, indent=2))
+    else:
+        click.echo(f"[table] Formatted {res['tables_updated']} table(s) in {res['note']['path']}")
+
+
+@table_group.command("sort")
+@click.argument("note_path")
+@click.option("--table", "table_index", type=int, default=0, show_default=True)
+@click.option("--col", "col_index", type=int, required=True, help="0-indexed column to sort by.")
+@click.option("--desc", is_flag=True, default=False)
+@click.option("--vault", "vault_arg", default=None)
+@click.option("--config", "config_path", default=None, help="Path to aim-md.yaml vault registry.")
+@click.option("--json", "as_json", is_flag=True, default=False)
+def table_sort_cmd(
+    note_path: str,
+    table_index: int,
+    col_index: int,
+    desc: bool,
+    vault_arg: str | None,
+    config_path: str | None,
+    as_json: bool,
+) -> None:
+    """Sort a GFM table in-place by column index and recalculate any formulas."""
+    _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
+    fs = VaultFS(vc.path, read_only=vc.read_only)
+    idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)
+    try:
+        res = GfmTableEngine(fs, idx).update_table_in_note(
+            note_path,
+            table_index=table_index,
+            sort_column=col_index,
+            sort_desc=desc,
+            evaluate_formulas=True,
+        )
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    if as_json:
+        click.echo(json.dumps(res, indent=2))
+    else:
+        click.echo(f"[table] Sorted table #{table_index} in {res['note']['path']} by col {col_index}")
 
 
 @cli.command("mcp")

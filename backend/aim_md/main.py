@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 from aim_md import __version__
 from aim_md.ai_assistant import AiVaultAssistant
 from aim_md.calendar_engine import CalendarEngine
+from aim_md.canvas_engine import CanvasEngine
 from aim_md.crypto_aimenc1 import AIMENC1Error, MAX_UNTRUSTED_PBKDF2_ITERATIONS, decrypt_bytes, encrypt_bytes
 from aim_md.kanban_engine import KanbanEngine
 from aim_md.markdown_index import MarkdownIndex, compute_fenced_line_numbers
@@ -34,6 +35,7 @@ from aim_md.media_bridge import STREAM_CHUNK_BYTES, MediaBridge
 from aim_md.publish_engine import PublishEngine
 from aim_md.query_engine import QueryEngine
 from aim_md.semantic_search import EmbedFn, SemanticSearchEngine
+from aim_md.table_engine import GfmTableEngine, TableAlignment
 from aim_md.sync_engine import (
     GitSyncTransport,
     LanPeerSyncTransport,
@@ -240,8 +242,34 @@ class PublishSiteRequest(BaseModel):
     publish_all: bool = False
 
 
+class WriteCanvasRequest(BaseModel):
+    path: str
+    nodes: list[dict[str, Any]] = Field(default_factory=list)
+    edges: list[dict[str, Any]] = Field(default_factory=list)
+    expected_etag: str | None = None
+    create_only: bool = False
+
+
+class UpdateTableRequest(BaseModel):
+    path: str
+    table_index: int = Field(default=0, ge=0)
+    headers: list[str] | None = None
+    alignments: list[TableAlignment] | None = None
+    rows: list[list[str]] | None = None
+    sort_column: int | None = None
+    sort_desc: bool = False
+    evaluate_formulas: bool = True
+    expected_etag: str | None = None
+
+
+class FormatTablesRequest(BaseModel):
+    path: str
+    evaluate_formulas: bool = True
+    expected_etag: str | None = None
+
+
 class VaultRuntime:
-    """Per-vault runtime bundle holding VaultFS, SQLite FTS5, Calendar, LanceDB, and Watchdog."""
+    """Per-vault runtime bundle holding VaultFS, SQLite FTS5, Calendar, Canvas, Tables, LanceDB, and Watchdog."""
 
     def __init__(self, config: VaultConfig, loop: asyncio.AbstractEventLoop | None, embed_fn: EmbedFn | None = None) -> None:
         self.config = config
@@ -254,6 +282,8 @@ class VaultRuntime:
             daily_folder=config.daily_folder,
             templates_folder=config.templates_folder,
         )
+        self.canvas = CanvasEngine(self.fs, self.index)
+        self.tables = GfmTableEngine(self.fs, self.index)
         self.semantic = SemanticSearchEngine(
             config.path,
             self.index,
@@ -279,14 +309,16 @@ class VaultRuntime:
         self.watcher.stop()
 
     def _on_fs_event(self, event_type: str, rel_path: str) -> None:
+        is_md = rel_path.lower().endswith((".md", ".markdown"))
         try:
             if event_type == "dir_changed":
                 self.index.sync_vault()
             elif event_type == "deleted":
-                self.index.remove_file(rel_path)
-                self.semantic.remove_note(rel_path)
+                if is_md:
+                    self.index.remove_file(rel_path)
+                    self.semantic.remove_note(rel_path)
             else:
-                if not self.fs.is_recent_self_write(rel_path):
+                if is_md and not self.fs.is_recent_self_write(rel_path):
                     self.index.index_file(rel_path)
                     self.semantic.upsert_note(rel_path)
         except Exception as exc:
@@ -809,6 +841,163 @@ def create_app(
         except Exception as exc:
             raise _translate_vault_error(exc) from exc
         return {"created": created, "date": target_date.isoformat(), "note": doc.to_dict()}
+
+    @app.get("/api/vaults/{vault_id}/calendar/weekly/{spec}")
+    def read_weekly_note(vault_id: str, spec: str) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            doc, created, rollup = rt.calendar.get_or_create_weekly_note(spec, create_if_missing=False)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+        return {"created": created, "period": rollup["period"], "rollup": rollup, "note": doc.to_dict()}
+
+    @app.post("/api/vaults/{vault_id}/calendar/weekly/{spec}")
+    def open_or_create_weekly_note(
+        vault_id: str,
+        spec: str,
+        refresh_rollup: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            doc, created, rollup = rt.calendar.get_or_create_weekly_note(
+                spec,
+                create_if_missing=True,
+                refresh_rollup=refresh_rollup,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+        return {"created": created, "period": rollup["period"], "rollup": rollup, "note": doc.to_dict()}
+
+    @app.get("/api/vaults/{vault_id}/calendar/monthly/{spec}")
+    def read_monthly_note(vault_id: str, spec: str) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            doc, created, rollup = rt.calendar.get_or_create_monthly_note(spec, create_if_missing=False)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+        return {"created": created, "period": rollup["period"], "rollup": rollup, "note": doc.to_dict()}
+
+    @app.post("/api/vaults/{vault_id}/calendar/monthly/{spec}")
+    def open_or_create_monthly_note(
+        vault_id: str,
+        spec: str,
+        refresh_rollup: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            doc, created, rollup = rt.calendar.get_or_create_monthly_note(
+                spec,
+                create_if_missing=True,
+                refresh_rollup=refresh_rollup,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+        return {"created": created, "period": rollup["period"], "rollup": rollup, "note": doc.to_dict()}
+
+    @app.get("/api/vaults/{vault_id}/canvases")
+    def list_canvases(vault_id: str) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        return {"canvases": rt.canvas.list_canvases()}
+
+    @app.get("/api/vaults/{vault_id}/canvas")
+    def read_canvas(vault_id: str, response: Response, path: str = Query(...)) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            board = rt.canvas.read_canvas(path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+        response.headers["ETag"] = f'"{board["etag"]}"'
+        return board
+
+    @app.put("/api/vaults/{vault_id}/canvas")
+    def write_canvas(
+        vault_id: str,
+        req: WriteCanvasRequest,
+        response: Response,
+        if_match: str | None = Header(default=None, alias="If-Match"),
+    ) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        expected = req.expected_etag if req.expected_etag is not None else if_match
+        try:
+            board = rt.canvas.write_canvas(
+                req.path,
+                {"nodes": req.nodes, "edges": req.edges},
+                expected_etag=expected,
+                create_only=req.create_only,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+        response.headers["ETag"] = f'"{board["etag"]}"'
+        return board
+
+    @app.delete("/api/vaults/{vault_id}/canvas")
+    def delete_canvas(
+        vault_id: str,
+        path: str = Query(...),
+        expected_etag: str | None = Query(default=None),
+        if_match: str | None = Header(default=None, alias="If-Match"),
+    ) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        effective_etag = expected_etag if expected_etag is not None else if_match
+        try:
+            deleted = rt.canvas.delete_canvas(path, expected_etag=effective_etag)
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+        return {"deleted": deleted}
+
+    @app.get("/api/vaults/{vault_id}/tables")
+    def list_note_tables(vault_id: str, path: str = Query(...)) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            return rt.tables.list_tables_in_note(path)
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.post("/api/vaults/{vault_id}/tables/update")
+    def update_note_table(vault_id: str, req: UpdateTableRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            return rt.tables.update_table_in_note(
+                req.path,
+                table_index=req.table_index,
+                headers=req.headers,
+                alignments=req.alignments,
+                rows=req.rows,
+                sort_column=req.sort_column,
+                sort_desc=req.sort_desc,
+                evaluate_formulas=req.evaluate_formulas,
+                expected_etag=req.expected_etag,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
+
+    @app.post("/api/vaults/{vault_id}/tables/format")
+    def format_note_tables(vault_id: str, req: FormatTablesRequest) -> dict[str, Any]:
+        rt = get_runtime(vault_id)
+        try:
+            return rt.tables.format_all_tables_in_note(
+                req.path,
+                evaluate_formulas=req.evaluate_formulas,
+                expected_etag=req.expected_etag,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise _translate_vault_error(exc) from exc
 
     @app.get("/api/vaults/{vault_id}/templates")
     def list_templates(vault_id: str) -> dict[str, Any]:

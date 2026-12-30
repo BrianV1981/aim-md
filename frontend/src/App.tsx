@@ -10,10 +10,13 @@ import {
   FolderOpen,
   FolderPlus,
   Globe,
+  LayoutGrid,
   Palette,
   PanelLeft,
   PanelRight,
+  RefreshCw,
   Search,
+  Table2,
   Trash2,
 } from "lucide-react";
 import {
@@ -22,6 +25,7 @@ import {
   BacklinksResponse,
   buildVaultWsUrl,
   CalendarMonthResponse,
+  CanvasSummaryItem,
   ConflictHttpError,
   getTauriDaemonStatus,
   GraphResponse,
@@ -32,6 +36,7 @@ import {
   VaultInfo,
 } from "./api/client";
 import { CalendarWidget } from "./components/CalendarWidget";
+import { CanvasBoard } from "./components/CanvasBoard";
 import { CodeMirrorEditor } from "./components/CodeMirrorEditor";
 import { KanbanBoard } from "./components/KanbanBoard";
 import { MarkdownPreview } from "./components/MarkdownPreview";
@@ -171,6 +176,10 @@ export const App: React.FC = () => {
 
   const [newNoteInputOpen, setNewNoteInputOpen] = useState(false);
   const [newNoteName, setNewNoteName] = useState("");
+  const [canvases, setCanvases] = useState<CanvasSummaryItem[]>([]);
+  const [activeCanvasPath, setActiveCanvasPath] = useState<string | null>(null);
+  const [newCanvasInputOpen, setNewCanvasInputOpen] = useState(false);
+  const [newCanvasName, setNewCanvasName] = useState("");
 
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
@@ -215,12 +224,13 @@ export const App: React.FC = () => {
 
   const refreshVaultSidebars = useCallback(
     async (vaultId: string, centerNotePath?: string | null) => {
-      const [treeRes, tagRes, taskRes, calRes, graphRes] = await Promise.all([
+      const [treeRes, tagRes, taskRes, calRes, graphRes, canvasRes] = await Promise.all([
         aimApi.getTree(vaultId),
         aimApi.getTags(vaultId),
         aimApi.getTasks(vaultId),
         aimApi.getCalendarMonth(vaultId, calYear, calMonth),
         aimApi.getGraph(vaultId, graphLocalMode && centerNotePath ? centerNotePath : undefined, 2),
+        aimApi.listCanvases(vaultId).catch(() => ({ canvases: [] as CanvasSummaryItem[] })),
       ]);
       if (activeVaultIdRef.current === vaultId) {
         setTree(treeRes.tree);
@@ -229,6 +239,7 @@ export const App: React.FC = () => {
         setVaultTasks(taskRes.tasks);
         setCalData(calRes);
         setGraph(graphRes);
+        setCanvases(Array.isArray(canvasRes?.canvases) ? canvasRes.canvases : []);
       }
       return treeRes.files;
     },
@@ -458,6 +469,7 @@ export const App: React.FC = () => {
         activeNoteRef.current = note;
         draftContentRef.current = note.content;
         latestEtagRef.current = note.etag;
+        setActiveCanvasPath(null);
         setActiveNote(note);
         setDraftContent(note.content);
         setConflictData(null);
@@ -520,11 +532,14 @@ export const App: React.FC = () => {
       activeNoteRef.current = null;
       draftContentRef.current = "";
       setActiveNote(null);
+      setActiveCanvasPath(null);
+      setCanvases([]);
       setDraftContent("");
       setTree([]);
       setAllFiles([]);
       return;
     }
+    setActiveCanvasPath(null);
     let cancelled = false;
     (async () => {
       try {
@@ -892,6 +907,42 @@ export const App: React.FC = () => {
       const cleaned = rawTarget.trim().split("#")[0].split("|")[0].trim().replace(/\\/g, "/");
       if (!cleaned) return;
 
+      const exactCanvas =
+        canvases.find((c) => c.path.toLowerCase() === cleaned.toLowerCase()) ||
+        canvases.find((c) => c.path.toLowerCase() === `${cleaned.toLowerCase()}.canvas`) ||
+        (/\.canvas$/i.test(cleaned)
+          ? canvases.find(
+              (c) => (c.path.split("/").pop() || "").toLowerCase() === cleaned.toLowerCase()
+            )
+          : undefined);
+
+      if (exactCanvas) {
+        await flushCurrentDirtyDraft();
+        setActiveCanvasPath(exactCanvas.path);
+        return;
+      }
+
+      if (/\.canvas$/i.test(cleaned)) {
+        if (activeVault?.read_only) {
+          setActionError(`Canvas board not found in read-only vault: ${cleaned}`);
+          return;
+        }
+        try {
+          await flushCurrentDirtyDraft();
+          const created = await aimApi.writeCanvas(activeVaultId, {
+            path: cleaned,
+            nodes: [],
+            edges: [],
+            create_only: true,
+          });
+          await refreshVaultSidebars(activeVaultId, activeNoteRef.current?.path);
+          setActiveCanvasPath(created.path);
+        } catch (err) {
+          setActionError(err instanceof Error ? err.message : `Failed to create canvas: ${cleaned}`);
+        }
+        return;
+      }
+
       const exactMatch =
         allFiles.find((f) => f.toLowerCase() === cleaned.toLowerCase()) ||
         allFiles.find((f) => f.toLowerCase() === `${cleaned.toLowerCase()}.md`) ||
@@ -924,13 +975,61 @@ export const App: React.FC = () => {
         setActionError(err instanceof Error ? err.message : `Failed to create note: ${cleaned}`);
       }
     },
-    [activeVaultId, allFiles, activeVault?.read_only, openNote, refreshVaultSidebars]
+    [activeVaultId, allFiles, canvases, activeVault?.read_only, openNote, flushCurrentDirtyDraft, refreshVaultSidebars]
   );
+
+  const openCanvasBoard = async (canvasPath: string) => {
+    await flushCurrentDirtyDraft();
+    setActionError(null);
+    setActiveCanvasPath(canvasPath);
+  };
+
+  const handleCreateCanvas = async (rawPath: string) => {
+    if (!activeVaultId || activeVault?.read_only) return;
+    const trimmed = rawPath.trim().replace(/\\/g, "/");
+    if (!trimmed) return;
+    const finalPath = /\.canvas$/i.test(trimmed) ? trimmed : `${trimmed}.canvas`;
+    try {
+      await flushCurrentDirtyDraft();
+      const exists = canvases.some((c) => c.path.toLowerCase() === finalPath.toLowerCase());
+      if (!exists) {
+        await aimApi.writeCanvas(activeVaultId, {
+          path: finalPath,
+          nodes: [],
+          edges: [],
+          create_only: true,
+        });
+        await refreshVaultSidebars(activeVaultId, activeNoteRef.current?.path);
+      }
+      setNewCanvasName("");
+      setNewCanvasInputOpen(false);
+      setActiveCanvasPath(finalPath);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : `Failed to create canvas: ${finalPath}`);
+    }
+  };
+
+  const handleDeleteCanvas = async (canvasPath: string, expectedEtag: string | null) => {
+    if (!activeVaultId || activeVault?.read_only) return;
+    try {
+      await aimApi.deleteCanvas(activeVaultId, canvasPath, expectedEtag);
+      setActiveCanvasPath(null);
+      await refreshVaultSidebars(activeVaultId, activeNoteRef.current?.path);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : `Failed to delete canvas: ${canvasPath}`);
+    }
+  };
 
   const handleCreateNote = async (rawPath: string) => {
     if (!activeVaultId || activeVault?.read_only) return;
     const trimmed = rawPath.trim().replace(/\\/g, "/");
     if (!trimmed) return;
+    if (/\.canvas$/i.test(trimmed)) {
+      await handleCreateCanvas(trimmed);
+      setNewNoteName("");
+      setNewNoteInputOpen(false);
+      return;
+    }
     const finalPath = /\.(md|markdown)$/i.test(trimmed) ? trimmed : `${trimmed}.md`;
     try {
       if (!allFiles.includes(finalPath)) {
@@ -1012,6 +1111,102 @@ export const App: React.FC = () => {
       }
     }
   };
+
+  const handleSelectWeeklyPeriod = async (weekSpec: string, refreshRollup = false) => {
+    if (!activeVaultId) return;
+    try {
+      await flushCurrentDirtyDraft();
+      const wkExisting = calData?.weeks?.find((w) => w.period === weekSpec);
+      if (wkExisting?.exists && !refreshRollup) {
+        await openNote(wkExisting.path, activeVaultId, { skipFlush: true });
+        return;
+      }
+      if (activeVault?.read_only) return;
+      const res = await aimApi.openOrCreateWeekly(activeVaultId, weekSpec, refreshRollup);
+      await refreshVaultSidebars(activeVaultId, res.note.path);
+      await openNote(res.note.path, activeVaultId, { skipFlush: true });
+    } catch (err) {
+      if (!activeVault?.read_only) {
+        setActionError(err instanceof Error ? err.message : `Failed to open Weekly Rollup ${weekSpec}`);
+      }
+    }
+  };
+
+  const handleSelectMonthlyPeriod = async (monthSpec: string, refreshRollup = false) => {
+    if (!activeVaultId) return;
+    try {
+      await flushCurrentDirtyDraft();
+      if (
+        calData?.monthly_note?.exists &&
+        calData.monthly_note.period === monthSpec &&
+        !refreshRollup
+      ) {
+        await openNote(calData.monthly_note.path, activeVaultId, { skipFlush: true });
+        return;
+      }
+      if (activeVault?.read_only) return;
+      const res = await aimApi.openOrCreateMonthly(activeVaultId, monthSpec, refreshRollup);
+      await refreshVaultSidebars(activeVaultId, res.note.path);
+      await openNote(res.note.path, activeVaultId, { skipFlush: true });
+    } catch (err) {
+      if (!activeVault?.read_only) {
+        setActionError(
+          err instanceof Error ? err.message : `Failed to open Monthly Rollup ${monthSpec}`
+        );
+      }
+    }
+  };
+
+  const activePeriodicInfo = useMemo((): { kind: "weekly" | "monthly"; period: string } | null => {
+    if (!activeNote) return null;
+    const fmType = String(activeNote.frontmatter?.["period_type"] || "").toLowerCase();
+    const fmPeriod = String(activeNote.frontmatter?.["period"] || "").trim();
+    if ((fmType === "weekly" || fmType === "monthly") && fmPeriod) {
+      return { kind: fmType, period: fmPeriod };
+    }
+    const baseName = (activeNote.path.split("/").pop() || "").replace(/\.(md|markdown)$/i, "");
+    if (/^\d{4}-W\d{2}$/i.test(baseName)) {
+      return { kind: "weekly", period: baseName.toUpperCase() };
+    }
+    if (/^\d{4}-\d{2}$/.test(baseName)) {
+      return { kind: "monthly", period: baseName };
+    }
+    return null;
+  }, [activeNote]);
+
+  const handleInsertStarterTable = () => {
+    if (!activeNote || activeVault?.read_only) return;
+    pulseMatrix();
+    const starter =
+      "\n| Item | Qty | UnitCost | LineTotal |\n" +
+      "| :--- | :---: | ---: | ---: |\n" +
+      "| Workstation | 1 | 1200 | <!-- =B1*C1 --> 1200 |\n" +
+      "| Storage | 2 | 150 | <!-- =B2*C2 --> 300 |\n" +
+      "| **Total** | <!-- =SUM(B1:B2) --> 3 | - | <!-- =SUM(D1:D2) --> 1500 |\n";
+    const base = draftContentRef.current;
+    const sep = base.endsWith("\n") ? "" : "\n";
+    const next = `${base}${sep}${starter}`;
+    handleDraftChange(next);
+    if (editorMode === "live") {
+      setEditorMode("split");
+    }
+  };
+
+  const handleReplaceMarkdownLines = useCallback(
+    (startLine: number, endLine: number, newBlock: string) => {
+      if (activeVaultReadOnlyRef.current) return;
+      const cur = draftContentRef.current;
+      const nl = cur.includes("\r\n") ? "\r\n" : "\n";
+      const lines = cur.split(/\r?\n/);
+      const replacementLines = newBlock.split(/\r?\n/);
+      const sIdx = Math.max(0, startLine - 1);
+      const eIdx = Math.min(lines.length, endLine);
+      const updated = [...lines.slice(0, sIdx), ...replacementLines, ...lines.slice(eIdx)].join(nl);
+      handleDraftChange(updated);
+      flushSave(updated).catch(() => {});
+    },
+    [handleDraftChange, flushSave]
+  );
 
   const handleToggleTask = async (path: string, lineNumber: number) => {
     if (!activeVaultId || activeVault?.read_only) return;
@@ -1286,12 +1481,14 @@ export const App: React.FC = () => {
               year={calYear}
               month={calMonth}
               monthData={calData}
-              activeNotePath={activeNote?.path ?? null}
+              activeNotePath={activeCanvasPath ? null : activeNote?.path ?? null}
               onChangeMonth={(y, m) => {
                 setCalYear(y);
                 setCalMonth(m);
               }}
               onSelectDate={handleSelectDailyDate}
+              onSelectWeekly={(wk) => handleSelectWeeklyPeriod(wk, false)}
+              onSelectMonthly={(mo) => handleSelectMonthlyPeriod(mo, false)}
             />
 
             {tags.length > 0 && (
@@ -1322,6 +1519,64 @@ export const App: React.FC = () => {
                     </button>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {/* Visual JSON Canvas 1.0 Boards Section */}
+            {activeVaultId && (canvases.length > 0 || !activeVault?.read_only) && (
+              <div>
+                <div className="aim-tree-header">
+                  <span className="aim-section-label" style={{ marginBottom: 0 }}>
+                    CANVASES ({canvases.length})
+                  </span>
+                  {!activeVault?.read_only && (
+                    <button
+                      type="button"
+                      className="aim-icon-btn"
+                      title="New JSON Canvas (.canvas) Board"
+                      data-testid="new-canvas-btn"
+                      onClick={() => setNewCanvasInputOpen((o) => !o)}
+                    >
+                      <LayoutGrid size={13} />
+                    </button>
+                  )}
+                </div>
+
+                {newCanvasInputOpen && (
+                  <form
+                    style={{ margin: "6px 0", display: "flex", gap: 4 }}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleCreateCanvas(newCanvasName);
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="aim-input-field"
+                      placeholder="Boards/Map.canvas"
+                      value={newCanvasName}
+                      onChange={(e) => setNewCanvasName(e.target.value)}
+                      autoFocus
+                    />
+                  </form>
+                )}
+
+                {canvases.length > 0 && (
+                  <div className="aim-tree-list" style={{ marginBottom: 6 }}>
+                    {canvases.map((cv) => (
+                      <button
+                        key={cv.path}
+                        type="button"
+                        className={`aim-tree-item ${activeCanvasPath === cv.path ? "active" : ""}`}
+                        style={{ paddingLeft: "8px" }}
+                        onClick={() => openCanvasBoard(cv.path)}
+                      >
+                        <LayoutGrid size={13} />
+                        <span>{cv.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1364,7 +1619,7 @@ export const App: React.FC = () => {
               <div className="aim-tree-list">
                 <RecursiveTree
                   nodes={tree}
-                  activePath={activeNote?.path ?? null}
+                  activePath={activeCanvasPath ? null : activeNote?.path ?? null}
                   collapsedFolders={collapsedFolders}
                   onToggleFolder={(p) =>
                     setCollapsedFolders((prev) => ({ ...prev, [p]: !prev[p] }))
@@ -1376,9 +1631,21 @@ export const App: React.FC = () => {
           </aside>
         )}
 
-        {/* Center Pane: CodeMirror 6 Live-Preview Editor or Sovereign Welcome Stage */}
+        {/* Center Pane: JSON Canvas 1.0 Visual Board, CodeMirror 6 Editor, or Sovereign Welcome Stage */}
         <main className="aim-center-pane">
-          {activeNote ? (
+          {activeCanvasPath && activeVaultId ? (
+            <CanvasBoard
+              vaultId={activeVaultId}
+              canvasPath={activeCanvasPath}
+              allNoteFiles={allFiles}
+              readOnly={Boolean(activeVault?.read_only)}
+              onOpenNote={(p) => openNote(p)}
+              onDeleteCanvas={handleDeleteCanvas}
+              onCanvasSaved={() => {
+                refreshVaultSidebars(activeVaultId, activeNote?.path).catch(() => {});
+              }}
+            />
+          ) : activeNote ? (
             <>
               <div className="aim-note-toolbar">
                 <div className="aim-breadcrumb" title={activeNote.path}>
@@ -1399,6 +1666,35 @@ export const App: React.FC = () => {
                     {saveState === "conflict" && "409 ETAG CONFLICT"}
                     {saveState === "error" && "SAVE ERROR"}
                   </span>
+
+                  {!activeVault?.read_only && activePeriodicInfo && (
+                    <MatrixButton
+                      label="REFRESH ROLLUP"
+                      variant="outline"
+                      icon={<RefreshCw size={12} />}
+                      data-testid="refresh-periodic-rollup-btn"
+                      onClick={() => {
+                        if (activePeriodicInfo.kind === "weekly") {
+                          handleSelectWeeklyPeriod(activePeriodicInfo.period, true);
+                        } else {
+                          handleSelectMonthlyPeriod(activePeriodicInfo.period, true);
+                        }
+                      }}
+                    />
+                  )}
+
+                  {!activeVault?.read_only && (
+                    <button
+                      type="button"
+                      className="aim-icon-btn"
+                      title="Insert Formatted GFM Table with Formula"
+                      aria-label="Insert Table"
+                      data-testid="insert-gfm-table-btn"
+                      onClick={handleInsertStarterTable}
+                    >
+                      <Table2 size={13} />
+                    </button>
+                  )}
 
                   <div className="aim-seg-group" role="group" aria-label="Editor View Mode">
                     {(["live", "split", "read", "kanban"] as const).map((m) => (
@@ -1502,8 +1798,10 @@ export const App: React.FC = () => {
                     readOnly={Boolean(activeVault?.read_only)}
                     onOpenWikilink={handleOpenWikilink}
                     onOpenNote={(p) => openNote(p)}
+                    onOpenCanvas={(cp) => handleOpenWikilink(cp)}
                     onToggleTaskLine={(line) => handleToggleTask(activeNote.path, line)}
                     onToggleVaultTask={(p, ln) => handleToggleTask(p, ln)}
+                    onReplaceMarkdownLines={handleReplaceMarkdownLines}
                   />
                 )}
                 {editorMode === "kanban" && activeVaultId && (

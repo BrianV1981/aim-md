@@ -90,6 +90,21 @@ export interface CalendarDaySummary {
   headings_count: number;
 }
 
+export interface CalendarWeekSummary {
+  period: string;
+  week_num: number;
+  start_date: string;
+  end_date: string;
+  path: string;
+  exists: boolean;
+}
+
+export interface CalendarMonthlyNoteSummary {
+  period: string;
+  path: string;
+  exists: boolean;
+}
+
 export interface CalendarMonthResponse {
   year: number;
   month: number;
@@ -97,6 +112,78 @@ export interface CalendarMonthResponse {
   first_weekday_sun0: number;
   daily_folder: string;
   days: Record<string, CalendarDaySummary>;
+  weeks?: CalendarWeekSummary[];
+  monthly_note?: CalendarMonthlyNoteSummary;
+}
+
+export interface PeriodicRollupSummary {
+  period: string;
+  kind: "weekly" | "monthly";
+  start_date: string;
+  end_date: string;
+  total_span_days: number;
+  days_logged: number;
+  total_tasks: number;
+  completed_tasks: number;
+  open_tasks_count: number;
+  completion_pct: number;
+}
+
+export type CanvasNodeType = "text" | "file" | "link" | "group";
+export type CanvasSide = "top" | "right" | "bottom" | "left";
+
+export interface CanvasNodeItem {
+  id: string;
+  type: CanvasNodeType;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color?: string;
+  text?: string;
+  file?: string;
+  subpath?: string;
+  url?: string;
+  label?: string;
+}
+
+export interface CanvasEdgeItem {
+  id: string;
+  fromNode: string;
+  fromSide?: CanvasSide;
+  toNode: string;
+  toSide?: CanvasSide;
+  fromEnd?: "none" | "arrow";
+  toEnd?: "none" | "arrow";
+  color?: string;
+  label?: string;
+}
+
+export interface CanvasSummaryItem {
+  path: string;
+  name: string;
+  node_count: number;
+  edge_count: number;
+  mtime_ms: number;
+  size_bytes: number;
+}
+
+export interface CanvasFilePreview {
+  exists: boolean;
+  kind?: "note" | "asset";
+  title: string;
+  excerpt: string;
+}
+
+export interface CanvasBoardPayload {
+  path: string;
+  name: string;
+  etag: string;
+  mtime_ms: number;
+  size_bytes: number;
+  nodes: CanvasNodeItem[];
+  edges: CanvasEdgeItem[];
+  file_previews: Record<string, CanvasFilePreview>;
 }
 
 export interface SearchHit {
@@ -772,4 +859,61 @@ export const aimApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  openOrCreateWeekly: (vaultId: string, spec: string, refreshRollup = false) =>
+    requestJson<{
+      created: boolean;
+      period: string;
+      rollup: PeriodicRollupSummary;
+      note: { path: string; content: string; etag: string };
+    }>(
+      `/api/vaults/${vaultId}/calendar/weekly/${encodeURIComponent(spec)}${
+        refreshRollup ? "?refresh_rollup=true" : ""
+      }`,
+      { method: "POST" }
+    ),
+
+  openOrCreateMonthly: (vaultId: string, spec: string, refreshRollup = false) =>
+    requestJson<{
+      created: boolean;
+      period: string;
+      rollup: PeriodicRollupSummary;
+      note: { path: string; content: string; etag: string };
+    }>(
+      `/api/vaults/${vaultId}/calendar/monthly/${encodeURIComponent(spec)}${
+        refreshRollup ? "?refresh_rollup=true" : ""
+      }`,
+      { method: "POST" }
+    ),
+
+  listCanvases: (vaultId: string) =>
+    requestJson<{ canvases: CanvasSummaryItem[] }>(`/api/vaults/${vaultId}/canvases`),
+
+  readCanvas: (vaultId: string, path: string) =>
+    requestJson<CanvasBoardPayload>(
+      `/api/vaults/${vaultId}/canvas?path=${encodeURIComponent(path)}`
+    ),
+
+  writeCanvas: (
+    vaultId: string,
+    payload: {
+      path: string;
+      nodes: CanvasNodeItem[];
+      edges: CanvasEdgeItem[];
+      expected_etag?: string | null;
+      create_only?: boolean;
+    }
+  ) =>
+    requestJson<CanvasBoardPayload>(`/api/vaults/${vaultId}/canvas`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteCanvas: (vaultId: string, path: string, expectedEtag?: string | null) => {
+    const qs = new URLSearchParams({ path });
+    if (expectedEtag) qs.set("expected_etag", expectedEtag);
+    return requestJson<{ deleted: string }>(`/api/vaults/${vaultId}/canvas?${qs.toString()}`, {
+      method: "DELETE",
+    });
+  },
 };

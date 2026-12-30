@@ -6,6 +6,11 @@ import {
   MediaEmbedCard,
   MmsPhotoStrip,
 } from "./MediaEmbedCard";
+import {
+  InteractiveTableBlock,
+  parseGfmAlignments,
+  splitGfmRow,
+} from "./InteractiveTableBlock";
 import { QueryBlockCard } from "./QueryBlockCard";
 
 const NoteTransclusionCard: React.FC<{
@@ -86,6 +91,7 @@ const NoteTransclusionCard: React.FC<{
 interface InlineRenderContext {
   onOpenWikilink: (target: string) => void;
   onOpenNote?: (path: string) => void;
+  onOpenCanvas?: (canvasPath: string) => void;
   vaultId?: string | null;
   notePath?: string;
 }
@@ -111,54 +117,71 @@ function renderInlineTokens(text: string, ctx: InlineRenderContext): React.React
       const [targetAndHeading, alias] = inner.split("|");
       const [target, heading] = targetAndHeading.split("#");
       const trimmedTarget = target.trim();
-      const mediaKind = isEmbed ? isMediaEmbedTarget(trimmedTarget) : null;
-      if (isEmbed && mediaKind) {
-        if (vaultId) {
-          parts.push(
-            <MediaEmbedCard
-              key={key}
-              vaultId={vaultId}
-              target={trimmedTarget}
-              sourceNotePath={notePath || ""}
-            />
-          );
-        } else {
-          parts.push(
-            <span key={key} className="aim-media-card aim-media-missing">
-              📎 {alias || trimmedTarget}
-            </span>
-          );
-        }
-      } else if (isEmbed && isNonNoteAssetTarget(trimmedTarget)) {
-        parts.push(
-          <span key={key} className="aim-media-card aim-media-missing">
-            📎 {alias || trimmedTarget}
-          </span>
-        );
-      } else if (isEmbed) {
-        parts.push(
-          <NoteTransclusionCard
-            key={key}
-            vaultId={vaultId}
-            target={trimmedTarget}
-            heading={heading}
-            alias={alias}
-            onOpenWikilink={onOpenWikilink}
-            onOpenNote={onOpenNote}
-          />
-        );
-      } else {
-        const label = alias || (heading ? `${target} § ${heading}` : target);
+      if (/\.canvas$/i.test(trimmedTarget)) {
+        const label = alias || trimmedTarget;
         parts.push(
           <button
             key={key}
             type="button"
             className="aim-preview-wikilink"
-            onClick={() => onOpenWikilink(trimmedTarget)}
+            data-testid={isEmbed ? "canvas-embed-card" : undefined}
+            onClick={() =>
+              ctx.onOpenCanvas ? ctx.onOpenCanvas(trimmedTarget) : onOpenWikilink(trimmedTarget)
+            }
           >
-            {`[[${label}]]`}
+            🎨 {label}
           </button>
         );
+      } else {
+        const mediaKind = isEmbed ? isMediaEmbedTarget(trimmedTarget) : null;
+        if (isEmbed && mediaKind) {
+          if (vaultId) {
+            parts.push(
+              <MediaEmbedCard
+                key={key}
+                vaultId={vaultId}
+                target={trimmedTarget}
+                sourceNotePath={notePath || ""}
+              />
+            );
+          } else {
+            parts.push(
+              <span key={key} className="aim-media-card aim-media-missing">
+                📎 {alias || trimmedTarget}
+              </span>
+            );
+          }
+        } else if (isEmbed && isNonNoteAssetTarget(trimmedTarget)) {
+          parts.push(
+            <span key={key} className="aim-media-card aim-media-missing">
+              📎 {alias || trimmedTarget}
+            </span>
+          );
+        } else if (isEmbed) {
+          parts.push(
+            <NoteTransclusionCard
+              key={key}
+              vaultId={vaultId}
+              target={trimmedTarget}
+              heading={heading}
+              alias={alias}
+              onOpenWikilink={onOpenWikilink}
+              onOpenNote={onOpenNote}
+            />
+          );
+        } else {
+          const label = alias || (heading ? `${target} § ${heading}` : target);
+          parts.push(
+            <button
+              key={key}
+              type="button"
+              className="aim-preview-wikilink"
+              onClick={() => onOpenWikilink(trimmedTarget)}
+            >
+              {`[[${label}]]`}
+            </button>
+          );
+        }
       }
     } else if (raw.startsWith("`") && raw.endsWith("`")) {
       parts.push(
@@ -240,8 +263,10 @@ export const MarkdownPreview: React.FC<{
   readOnly?: boolean;
   onOpenWikilink: (target: string) => void;
   onOpenNote?: (path: string) => void;
+  onOpenCanvas?: (canvasPath: string) => void;
   onToggleTaskLine: (lineNumber: number) => void;
   onToggleVaultTask?: (path: string, lineNumber: number) => void;
+  onReplaceMarkdownLines?: (startLine: number, endLine: number, newBlock: string) => void;
 }> = ({
   content,
   vaultId = null,
@@ -249,12 +274,15 @@ export const MarkdownPreview: React.FC<{
   readOnly = false,
   onOpenWikilink,
   onOpenNote,
+  onOpenCanvas,
   onToggleTaskLine,
   onToggleVaultTask,
+  onReplaceMarkdownLines,
 }) => {
   const inlineCtx: InlineRenderContext = {
     onOpenWikilink,
     onOpenNote,
+    onOpenCanvas,
     vaultId,
     notePath,
   };
@@ -276,7 +304,7 @@ export const MarkdownPreview: React.FC<{
     const line = lines[i];
     const realLineNo = lineOffset + i + 1;
 
-    if (!line.trim()) {
+    if (!line.trim() || /^\s*<!--.*-->\s*$/.test(line)) {
       i++;
       continue;
     }
@@ -418,41 +446,28 @@ export const MarkdownPreview: React.FC<{
 
     // Markdown table
     if (line.includes("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
-      const parseRow = (r: string) =>
-        r
-          .trim()
-          .replace(/^\|/, "")
-          .replace(/\|$/, "")
-          .split("|")
-          .map((c) => c.trim());
-      const headers = parseRow(line);
+      const headers = splitGfmRow(line);
+      const alignments = parseGfmAlignments(lines[i + 1]);
+      const startRealLine = realLineNo;
       i += 2;
       const rows: string[][] = [];
       while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
-        rows.push(parseRow(lines[i]));
+        rows.push(splitGfmRow(lines[i]));
         i++;
       }
+      const endRealLine = lineOffset + i;
       elements.push(
-        <div key={`tbl-${realLineNo}`} className="aim-table-wrap">
-          <table className="aim-preview-table">
-            <thead>
-              <tr>
-                {headers.map((h, hIdx) => (
-                  <th key={hIdx}>{renderInlineTokens(h, inlineCtx)}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, rIdx) => (
-                <tr key={rIdx}>
-                  {r.map((cell, cIdx) => (
-                    <td key={cIdx}>{renderInlineTokens(cell, inlineCtx)}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <InteractiveTableBlock
+          key={`tbl-${startRealLine}`}
+          headers={headers}
+          alignments={alignments}
+          rows={rows}
+          startLine={startRealLine}
+          endLine={endRealLine}
+          readOnly={readOnly}
+          renderCellInline={(txt) => renderInlineTokens(txt, inlineCtx)}
+          onWriteMarkdownLines={onReplaceMarkdownLines}
+        />
       );
       continue;
     }

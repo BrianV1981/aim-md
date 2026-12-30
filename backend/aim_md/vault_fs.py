@@ -22,6 +22,7 @@ BLOCKED_DIR_SEGMENTS = frozenset({".git", ".aim-md", ".obsidian", ".trash"})
 HIDDEN_SKIP_DIRS = frozenset({".git", ".aim-md", ".obsidian", ".trash", "node_modules", "__pycache__"})
 ALLOWED_NOTE_EXTENSIONS = frozenset({".md", ".markdown"})
 ALLOWED_SYNC_ATTACHMENT_EXTENSIONS = frozenset({
+    ".canvas",
     ".m4a",
     ".mp3",
     ".wav",
