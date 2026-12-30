@@ -1,8 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowUp,
+  BookOpen,
   CalendarDays,
   CheckSquare,
   Cloud,
+  EyeOff,
   FilePlus2,
   FileText,
   Folder,
@@ -11,11 +16,13 @@ import {
   FolderPlus,
   Globe,
   LayoutGrid,
-  Palette,
+  LayoutTemplate,
+  Lock,
   PanelLeft,
   PanelRight,
   RefreshCw,
   Search,
+  Settings,
   Table2,
   Trash2,
 } from "lucide-react";
@@ -51,8 +58,22 @@ import { isMediaEmbedTarget, isNonNoteAssetTarget } from "./components/MediaEmbe
 import { PublishModal } from "./components/PublishModal";
 import { QuickSwitcherModal } from "./components/QuickSwitcherModal";
 import { RightInspector } from "./components/RightInspector";
+import { SettingsModal, SettingsTabKey } from "./components/SettingsModal";
 import { SyncModal } from "./components/SyncModal";
 import { TasksModal } from "./components/TasksModal";
+import {
+  ALL_EXPLORER_WIDGETS,
+  ALL_TOPBAR_WIDGETS,
+  buildHudPreset,
+  clampLeftWidth,
+  clampRightWidth,
+  ExplorerWidgetId,
+  HudLayoutConfig,
+  HudPresetKey,
+  loadStoredHudLayout,
+  moveExplorerWidget,
+  saveStoredHudLayout,
+} from "./layout/hudLayout";
 import {
   enqueueOfflineDraft,
   listOfflineDrafts,
@@ -60,7 +81,7 @@ import {
   removeOfflineDraft,
 } from "./sync/offlineQueue";
 import { useMatrixPulseDispatch } from "./theme/scramble";
-import { AIM_THEMES, AimThemeKey, applyAimTheme, loadStoredTheme } from "./theme/themes";
+import { AimThemeKey, applyAimTheme, loadStoredTheme } from "./theme/themes";
 
 const RecursiveTree: React.FC<{
   nodes: TreeNode[];
@@ -153,7 +174,14 @@ export const App: React.FC = () => {
   const [confirmDeleteNoteOpen, setConfirmDeleteNoteOpen] = useState(false);
   const [confirmUnmountVaultOpen, setConfirmUnmountVaultOpen] = useState(false);
 
-  const [editorMode, setEditorMode] = useState<"live" | "split" | "read" | "kanban">("live");
+  const [hudLayout, setHudLayout] = useState<HudLayoutConfig>(() => loadStoredHudLayout());
+  const [hudEditMode, setHudEditMode] = useState<boolean>(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabKey>("appearance");
+
+  const [editorMode, setEditorMode] = useState<"live" | "split" | "read" | "kanban">(
+    () => loadStoredHudLayout().defaultEditorMode
+  );
   const [tasksModalOpen, setTasksModalOpen] = useState(false);
   const [jumpToLine, setJumpToLine] = useState<{ line: number; nonce: number } | null>(null);
 
@@ -168,7 +196,6 @@ export const App: React.FC = () => {
   const [calData, setCalData] = useState<CalendarMonthResponse | null>(null);
 
   const [quickOpen, setQuickOpen] = useState(false);
-  const [themeModalOpen, setThemeModalOpen] = useState(false);
   const [newVaultModalOpen, setNewVaultModalOpen] = useState(false);
   const [newVaultName, setNewVaultName] = useState("");
   const [newVaultPath, setNewVaultPath] = useState("");
@@ -221,6 +248,69 @@ export const App: React.FC = () => {
   useEffect(() => {
     applyAimTheme(themeKey);
   }, [themeKey]);
+
+  const updateHudLayout = useCallback((updater: (prev: HudLayoutConfig) => HudLayoutConfig) => {
+    setHudLayout((prev) => {
+      const next = updater(prev);
+      saveStoredHudLayout(next);
+      return next;
+    });
+  }, []);
+
+  const applyHudPreset = useCallback((preset: HudPresetKey) => {
+    setHudLayout((prev) => {
+      const res = buildHudPreset(preset, prev);
+      setLeftCollapsed(res.collapseLeft);
+      setRightCollapsed(res.collapseRight);
+      saveStoredHudLayout(res.layout);
+      return res.layout;
+    });
+  }, []);
+
+  const openSettingsAt = useCallback((tabKey: SettingsTabKey) => {
+    setSettingsInitialTab(tabKey);
+    setSettingsModalOpen(true);
+  }, []);
+
+  const hudLayoutRef = useRef(hudLayout);
+  hudLayoutRef.current = hudLayout;
+
+  const startDockResize = useCallback(
+    (whichDock: "explorer" | "inspector", sitsOnLeft: boolean, e: React.PointerEvent) => {
+      if (!hudEditMode) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startWidth =
+        whichDock === "explorer"
+          ? hudLayoutRef.current.leftWidth
+          : hudLayoutRef.current.rightWidth;
+
+      const onMove = (ev: PointerEvent) => {
+        const delta = sitsOnLeft ? ev.clientX - startX : startX - ev.clientX;
+        if (whichDock === "explorer") {
+          updateHudLayout((prev) => ({
+            ...prev,
+            leftWidth: clampLeftWidth(startWidth + delta),
+          }));
+        } else {
+          updateHudLayout((prev) => ({
+            ...prev,
+            rightWidth: clampRightWidth(startWidth + delta),
+          }));
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [hudEditMode, updateHudLayout]
+  );
 
   const refreshVaultSidebars = useCallback(
     async (vaultId: string, centerNotePath?: string | null) => {
@@ -481,7 +571,7 @@ export const App: React.FC = () => {
         if (isKanbanFm) {
           setEditorMode("kanban");
         } else {
-          setEditorMode((prev) => (prev === "kanban" ? "live" : prev));
+          setEditorMode((prev) => (prev === "kanban" ? hudLayoutRef.current.defaultEditorMode : prev));
         }
         const vaultObj = vaults.find((v) => v.id === vid);
         setSaveState(vaultObj?.read_only ? "readonly" : "saved");
@@ -1268,16 +1358,371 @@ export const App: React.FC = () => {
     }
   };
 
+  const leftSlotCollapsed = hudLayout.swapDocks ? rightCollapsed : leftCollapsed;
+  const rightSlotCollapsed = hudLayout.swapDocks ? leftCollapsed : rightCollapsed;
+  const colLeftPx = hudLayout.swapDocks ? hudLayout.rightWidth : hudLayout.leftWidth;
+  const colRightPx = hudLayout.swapDocks ? hudLayout.leftWidth : hudLayout.rightWidth;
+
+  const shellStyle = {
+    "--aim-col-left": `${colLeftPx}px`,
+    "--aim-col-right": `${colRightPx}px`,
+    "--aim-editor-font-size": `${hudLayout.editorFontSize}px`,
+    "--aim-prose-max-width": hudLayout.fullWidthEditor ? "100%" : "800px",
+  } as React.CSSProperties;
+
+  const renderExplorerWidget = (widgetId: ExplorerWidgetId) => {
+    if (hudLayout.explorerHidden[widgetId]) return null;
+    const idx = hudLayout.explorerOrder.indexOf(widgetId);
+    const meta = ALL_EXPLORER_WIDGETS.find((w) => w.id === widgetId);
+
+    let body: React.ReactNode = null;
+    if (widgetId === "calendar") {
+      body = (
+        <CalendarWidget
+          year={calYear}
+          month={calMonth}
+          monthData={calData}
+          activeNotePath={activeCanvasPath ? null : activeNote?.path ?? null}
+          onChangeMonth={(y, m) => {
+            setCalYear(y);
+            setCalMonth(m);
+          }}
+          onSelectDate={handleSelectDailyDate}
+          onSelectWeekly={(wk) => handleSelectWeeklyPeriod(wk, false)}
+          onSelectMonthly={(mo) => handleSelectMonthlyPeriod(mo, false)}
+        />
+      );
+    } else if (widgetId === "tags") {
+      if (tags.length === 0 && !hudEditMode) return null;
+      body = (
+        <div>
+          <div className="aim-section-label">TAGS ({tags.length})</div>
+          <div className="aim-tag-strip">
+            {tags.slice(0, 14).map((t) => (
+              <button
+                key={t.tag}
+                type="button"
+                className={`aim-tag-pill ${selectedTag === t.tag ? "active" : ""}`}
+                onClick={async () => {
+                  if (!activeVaultId) return;
+                  if (selectedTag === t.tag) {
+                    setSelectedTag(null);
+                  } else {
+                    setSelectedTag(t.tag);
+                    try {
+                      const res = await aimApi.search(activeVaultId, t.tag, false);
+                      if (res.results[0]) openNote(res.results[0].path);
+                    } catch (err) {
+                      setActionError(err instanceof Error ? err.message : "Tag search failed");
+                    }
+                  }
+                }}
+              >
+                #{t.tag} ({t.count})
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+    } else if (widgetId === "canvases") {
+      if (!(activeVaultId && (canvases.length > 0 || !activeVault?.read_only)) && !hudEditMode) {
+        return null;
+      }
+      body = (
+        <div>
+          <div className="aim-tree-header">
+            <span className="aim-section-label" style={{ marginBottom: 0 }}>
+              CANVASES ({canvases.length})
+            </span>
+            {!activeVault?.read_only && activeVaultId && (
+              <button
+                type="button"
+                className="aim-icon-btn"
+                title="New JSON Canvas (.canvas) Board"
+                data-testid="new-canvas-btn"
+                onClick={() => setNewCanvasInputOpen((o) => !o)}
+              >
+                <LayoutGrid size={13} />
+              </button>
+            )}
+          </div>
+
+          {newCanvasInputOpen && (
+            <form
+              style={{ margin: "6px 0", display: "flex", gap: 4 }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleCreateCanvas(newCanvasName);
+              }}
+            >
+              <input
+                type="text"
+                className="aim-input-field"
+                placeholder="Boards/Map.canvas"
+                value={newCanvasName}
+                onChange={(e) => setNewCanvasName(e.target.value)}
+                autoFocus
+              />
+            </form>
+          )}
+
+          {canvases.length > 0 && (
+            <div className="aim-tree-list" style={{ marginBottom: 6 }}>
+              {canvases.map((cv) => (
+                <button
+                  key={cv.path}
+                  type="button"
+                  className={`aim-tree-item ${activeCanvasPath === cv.path ? "active" : ""}`}
+                  style={{ paddingLeft: "8px" }}
+                  onClick={() => openCanvasBoard(cv.path)}
+                >
+                  <LayoutGrid size={13} />
+                  <span>{cv.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    } else if (widgetId === "notes") {
+      body = (
+        <div>
+          <div className="aim-tree-header">
+            <span className="aim-section-label" style={{ marginBottom: 0 }}>
+              NOTES ({allFiles.length})
+            </span>
+            {!activeVault?.read_only && activeVaultId && (
+              <button
+                type="button"
+                className="aim-icon-btn"
+                title="New Markdown Note"
+                onClick={() => setNewNoteInputOpen((o) => !o)}
+              >
+                <FilePlus2 size={13} />
+              </button>
+            )}
+          </div>
+
+          {newNoteInputOpen && (
+            <form
+              style={{ margin: "6px 0", display: "flex", gap: 4 }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleCreateNote(newNoteName);
+              }}
+            >
+              <input
+                type="text"
+                className="aim-input-field"
+                placeholder="Folder/Note.md"
+                value={newNoteName}
+                onChange={(e) => setNewNoteName(e.target.value)}
+                autoFocus
+              />
+            </form>
+          )}
+
+          <div className="aim-tree-list">
+            <RecursiveTree
+              nodes={tree}
+              activePath={activeCanvasPath ? null : activeNote?.path ?? null}
+              collapsedFolders={collapsedFolders}
+              onToggleFolder={(p) =>
+                setCollapsedFolders((prev) => ({ ...prev, [p]: !prev[p] }))
+              }
+              onSelectFile={(p) => openNote(p)}
+            />
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div key={widgetId} className="aim-hud-module-frame" data-hud-widget={widgetId}>
+        {hudEditMode && (
+          <div className="aim-hud-module-bar">
+            <span>{meta?.label.toUpperCase()}</span>
+            <div style={{ display: "inline-flex", gap: 3 }}>
+              <button
+                type="button"
+                className="aim-icon-btn"
+                style={{ width: 20, height: 20 }}
+                disabled={idx === 0}
+                title="Move Module Up"
+                data-testid={`hud-move-up-${widgetId}`}
+                onClick={() =>
+                  updateHudLayout((prev) => ({
+                    ...prev,
+                    explorerOrder: moveExplorerWidget(prev.explorerOrder, widgetId, "up"),
+                  }))
+                }
+              >
+                <ArrowUp size={11} />
+              </button>
+              <button
+                type="button"
+                className="aim-icon-btn"
+                style={{ width: 20, height: 20 }}
+                disabled={idx === hudLayout.explorerOrder.length - 1}
+                title="Move Module Down"
+                data-testid={`hud-move-down-${widgetId}`}
+                onClick={() =>
+                  updateHudLayout((prev) => ({
+                    ...prev,
+                    explorerOrder: moveExplorerWidget(prev.explorerOrder, widgetId, "down"),
+                  }))
+                }
+              >
+                <ArrowDown size={11} />
+              </button>
+              <button
+                type="button"
+                className="aim-icon-btn"
+                style={{ width: 20, height: 20 }}
+                title="Hide Module"
+                data-testid={`hud-hide-${widgetId}`}
+                onClick={() =>
+                  updateHudLayout((prev) => ({
+                    ...prev,
+                    explorerHidden: { ...prev.explorerHidden, [widgetId]: true },
+                  }))
+                }
+              >
+                <EyeOff size={11} />
+              </button>
+            </div>
+          </div>
+        )}
+        {body}
+      </div>
+    );
+  };
+
+  const explorerDockNode = !leftCollapsed ? (
+    <div className="aim-dock-wrapper">
+      <aside className="aim-left-pane" aria-label="Vault Explorer">
+        {hudEditMode &&
+          ALL_EXPLORER_WIDGETS.some((w) => hudLayout.explorerHidden[w.id]) && (
+            <div
+              style={{
+                padding: 6,
+                borderRadius: 8,
+                border: "1px dashed var(--aim-warning)",
+                fontSize: 10.5,
+                fontFamily: "var(--font-mono)",
+              }}
+            >
+              <div style={{ color: "var(--aim-warning)", marginBottom: 4 }}>
+                HIDDEN MODULES (CLICK TO RESTORE):
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                {ALL_EXPLORER_WIDGETS.filter((w) => hudLayout.explorerHidden[w.id]).map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    className="aim-tag-pill"
+                    onClick={() =>
+                      updateHudLayout((prev) => ({
+                        ...prev,
+                        explorerHidden: { ...prev.explorerHidden, [w.id]: false },
+                      }))
+                    }
+                  >
+                    + {w.id.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+        {hudLayout.explorerOrder.map((widgetId) => renderExplorerWidget(widgetId))}
+      </aside>
+      {hudEditMode && (
+        <div
+          className={`aim-hud-splitter ${hudLayout.swapDocks ? "edge-left" : "edge-right"}`}
+          title={`Drag to resize Explorer dock (${hudLayout.leftWidth}px)`}
+          onPointerDown={(e) => startDockResize("explorer", !hudLayout.swapDocks, e)}
+        />
+      )}
+    </div>
+  ) : null;
+
+  const inspectorDockNode = !rightCollapsed ? (
+    <div className="aim-dock-wrapper">
+      {hudEditMode && (
+        <div
+          className={`aim-hud-splitter ${hudLayout.swapDocks ? "edge-right" : "edge-left"}`}
+          title={`Drag to resize Inspector dock (${hudLayout.rightWidth}px)`}
+          onPointerDown={(e) => startDockResize("inspector", hudLayout.swapDocks, e)}
+        />
+      )}
+      <RightInspector
+        vaultId={activeVaultId}
+        activeNotePath={activeNote?.path ?? null}
+        activeNoteEtag={activeNote?.etag ?? null}
+        headings={activeNote?.headings ?? []}
+        noteTasks={activeNote?.tasks ?? []}
+        vaultTasks={vaultTasks}
+        backlinks={backlinks}
+        graph={graph}
+        graphLocalMode={graphLocalMode}
+        themeKey={themeKey}
+        readOnly={Boolean(activeVault?.read_only)}
+        onToggleGraphMode={handleToggleGraphMode}
+        onOpenNote={(p) => openNote(p)}
+        onOpenWikilink={handleOpenWikilink}
+        onJumpToLine={(line) => setJumpToLine({ line, nonce: Date.now() })}
+        onToggleTask={handleToggleTask}
+        onFlushBeforeMutate={async () => {
+          const flushed = await flushCurrentDirtyDraft();
+          return flushed?.etag ?? latestEtagRef.current;
+        }}
+        onAppendTasksToNote={async (newTasks) => {
+          if (!activeVaultId || !activeNoteRef.current || activeVault?.read_only) return;
+          try {
+            const flushed = await flushCurrentDirtyDraft();
+            const baseNote = flushed ?? activeNoteRef.current;
+            const block = newTasks.map((t) => `- [ ] ${t}`).join("\n");
+            const sep = baseNote.content.endsWith("\n") ? "" : "\n";
+            await aimApi.writeNote(activeVaultId, {
+              path: baseNote.path,
+              content: `${baseNote.content}${sep}\n${block}\n`,
+              expected_etag: latestEtagRef.current,
+            });
+            await openNote(baseNote.path, activeVaultId, { skipFlush: true });
+            await refreshVaultSidebars(activeVaultId, baseNote.path);
+          } catch (err) {
+            setActionError(err instanceof Error ? err.message : "Failed to append extracted tasks");
+          }
+        }}
+        onNoteMutated={async () => {
+          if (!activeVaultId || !activeNoteRef.current) return;
+          await openNote(activeNoteRef.current.path, activeVaultId, { skipFlush: true });
+          await refreshVaultSidebars(activeVaultId, activeNoteRef.current.path);
+        }}
+      />
+    </div>
+  ) : null;
+
   return (
-    <div className="aim-shell">
+    <div
+      className="aim-shell"
+      style={shellStyle}
+      data-hud-density={hudLayout.density}
+      data-hud-edit={hudEditMode ? "true" : "false"}
+    >
       {/* Top Command Header */}
       <header className="aim-topbar">
         <div className="aim-brand-group">
           <button
             type="button"
             className="aim-icon-btn"
-            onClick={() => setLeftCollapsed((c) => !c)}
-            title="Toggle Vault Sidebar"
+            onClick={() =>
+              hudLayout.swapDocks
+                ? setRightCollapsed((c) => !c)
+                : setLeftCollapsed((c) => !c)
+            }
+            title={hudLayout.swapDocks ? "Toggle Left Inspector Dock" : "Toggle Vault Sidebar"}
           >
             <PanelLeft size={14} />
           </button>
@@ -1287,9 +1732,9 @@ export const App: React.FC = () => {
             className="aim-wordmark"
             onClick={() => {
               pulseMatrix();
-              setThemeModalOpen(true);
+              openSettingsAt("appearance");
             }}
-            title="A.I.M. MD Sovereign Identity & Themes"
+            title="A.I.M. MD Sovereign Settings & Identity"
           >
             <span className="aim-brand-glyph">M</span>
             <GlobalScrambleText text="A.I.M. MD" scrambleOnMount={true} />
@@ -1324,14 +1769,16 @@ export const App: React.FC = () => {
             </select>
           )}
 
-          <MatrixButton
-            label="+ VAULT"
-            variant="outline"
-            icon={<FolderPlus size={13} />}
-            onClick={() => setNewVaultModalOpen(true)}
-          />
+          {hudLayout.topbarVisible.vaultCreate && (
+            <MatrixButton
+              label="+ VAULT"
+              variant="outline"
+              icon={<FolderPlus size={13} />}
+              onClick={() => setNewVaultModalOpen(true)}
+            />
+          )}
 
-          {activeVault && (
+          {activeVault && hudLayout.topbarVisible.vaultCreate && (
             <button
               type="button"
               className="aim-icon-btn"
@@ -1344,88 +1791,216 @@ export const App: React.FC = () => {
           )}
         </div>
 
-        <button
-          type="button"
-          className="aim-search-trigger"
-          onClick={() => {
-            pulseMatrix();
-            setQuickOpen(true);
-          }}
-        >
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-            <Search size={14} />
-            <span>Quick Switcher & Hybrid Search…</span>
-          </span>
-          <span className="aim-kbd">Ctrl+K</span>
-        </button>
+        {hudLayout.topbarVisible.search ? (
+          <button
+            type="button"
+            className="aim-search-trigger"
+            onClick={() => {
+              pulseMatrix();
+              setQuickOpen(true);
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
+              <Search size={14} />
+              <span>Quick Switcher & Hybrid Search…</span>
+            </span>
+            <span className="aim-kbd">Ctrl+K</span>
+          </button>
+        ) : (
+          <div style={{ flex: 1 }} />
+        )}
 
         <div className="aim-topbar-actions">
-          <MatrixButton
-            label="PUBLISH"
-            variant="outline"
-            icon={<Globe size={13} />}
-            disabled={!activeVaultId}
-            onClick={() => setPublishModalOpen(true)}
-          />
-          <MatrixButton
-            label={
-              offlineDrafts.length > 0
-                ? `SYNC · QUEUED (${offlineDrafts.length})`
-                : autoSyncState === "syncing"
-                ? "SYNCING…"
-                : autoSyncEnabled && autoSyncState === "attention"
-                ? "SYNC · RETRY"
-                : autoSyncEnabled
-                ? "SYNC · AUTO"
-                : "SYNC"
-            }
-            variant={
-              offlineDrafts.length > 0
-                ? "primary"
-                : autoSyncEnabled && autoSyncState === "attention"
-                ? "amber"
-                : "outline"
-            }
-            icon={<Cloud size={13} />}
-            disabled={!activeVaultId}
-            onClick={() => setSyncModalOpen(true)}
-          />
-          <MatrixButton
-            label={`TASKS (${vaultTasks.filter((t) => !t.checked).length})`}
-            variant="outline"
-            icon={<CheckSquare size={13} />}
-            disabled={!activeVaultId}
-            onClick={() => setTasksModalOpen(true)}
-          />
-          <MatrixButton
-            label="TODAY"
-            variant="outline"
-            icon={<CalendarDays size={13} />}
-            disabled={!activeVaultId}
+          {hudLayout.topbarVisible.publish && (
+            <MatrixButton
+              label="PUBLISH"
+              variant="outline"
+              icon={<Globe size={13} />}
+              disabled={!activeVaultId}
+              onClick={() => setPublishModalOpen(true)}
+            />
+          )}
+          {hudLayout.topbarVisible.sync && (
+            <MatrixButton
+              label={
+                offlineDrafts.length > 0
+                  ? `SYNC · QUEUED (${offlineDrafts.length})`
+                  : autoSyncState === "syncing"
+                  ? "SYNCING…"
+                  : autoSyncEnabled && autoSyncState === "attention"
+                  ? "SYNC · RETRY"
+                  : autoSyncEnabled
+                  ? "SYNC · AUTO"
+                  : "SYNC"
+              }
+              variant={
+                offlineDrafts.length > 0
+                  ? "primary"
+                  : autoSyncEnabled && autoSyncState === "attention"
+                  ? "amber"
+                  : "outline"
+              }
+              icon={<Cloud size={13} />}
+              disabled={!activeVaultId}
+              onClick={() => setSyncModalOpen(true)}
+            />
+          )}
+          {hudLayout.topbarVisible.tasks && (
+            <MatrixButton
+              label={`TASKS (${vaultTasks.filter((t) => !t.checked).length})`}
+              variant="outline"
+              icon={<CheckSquare size={13} />}
+              disabled={!activeVaultId}
+              onClick={() => setTasksModalOpen(true)}
+            />
+          )}
+          {hudLayout.topbarVisible.today && (
+            <MatrixButton
+              label="TODAY"
+              variant="outline"
+              icon={<CalendarDays size={13} />}
+              disabled={!activeVaultId}
+              onClick={() => {
+                const d = new Date();
+                const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+                  d.getDate()
+                ).padStart(2, "0")}`;
+                handleSelectDailyDate(iso);
+              }}
+            />
+          )}
+
+          <button
+            type="button"
+            className="aim-topbar-icon-action"
+            title="Open User Guide"
+            aria-label="Open User Guide"
+            data-testid="topbar-guide-btn"
             onClick={() => {
-              const d = new Date();
-              const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
-                d.getDate()
-              ).padStart(2, "0")}`;
-              handleSelectDailyDate(iso);
+              pulseMatrix();
+              openSettingsAt("guide");
             }}
-          />
-          <MatrixButton
-            label={AIM_THEMES[themeKey].label.toUpperCase()}
-            variant="outline"
-            icon={<Palette size={13} />}
-            onClick={() => setThemeModalOpen(true)}
-          />
+          >
+            <BookOpen size={14} />
+          </button>
+
+          <button
+            type="button"
+            className={`aim-topbar-icon-action ${hudEditMode ? "hud-unlocked" : ""}`}
+            title={hudEditMode ? "Lock HUD Layout" : "Edit HUD Layout"}
+            aria-label={hudEditMode ? "Lock HUD Layout" : "Edit HUD Layout"}
+            data-testid="topbar-hud-edit-btn"
+            onClick={() => {
+              pulseMatrix();
+              setHudEditMode((u) => !u);
+            }}
+          >
+            <LayoutTemplate size={14} />
+          </button>
+
+          <button
+            type="button"
+            className="aim-topbar-icon-action"
+            title="Settings, Themes, Layout & User Guide"
+            aria-label="Open Settings"
+            data-testid="topbar-settings-btn"
+            onClick={() => {
+              pulseMatrix();
+              openSettingsAt("appearance");
+            }}
+          >
+            <Settings size={15} />
+          </button>
+
           <button
             type="button"
             className="aim-icon-btn"
-            onClick={() => setRightCollapsed((c) => !c)}
-            title="Toggle Knowledge Inspector"
+            onClick={() =>
+              hudLayout.swapDocks
+                ? setLeftCollapsed((c) => !c)
+                : setRightCollapsed((c) => !c)
+            }
+            title={hudLayout.swapDocks ? "Toggle Right Explorer Dock" : "Toggle Knowledge Inspector"}
           >
             <PanelRight size={14} />
           </button>
         </div>
       </header>
+
+      {/* Game-Style Tactical HUD Layout Edit & Lock Bar */}
+      {hudEditMode && (
+        <div className="aim-hud-edit-bar" data-testid="hud-edit-banner">
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+            <span style={{ color: "var(--aim-warning)", fontWeight: 700 }}>
+              🕹️ HUD EDIT MODE ({hudLayout.leftWidth}px / {hudLayout.rightWidth}px)
+            </span>
+            <button
+              type="button"
+              className="aim-tag-pill"
+              onClick={() => applyHudPreset("cockpit")}
+            >
+              COCKPIT
+            </button>
+            <button
+              type="button"
+              className="aim-tag-pill"
+              onClick={() => applyHudPreset("zen")}
+            >
+              ZEN WRITER
+            </button>
+            <button
+              type="button"
+              className="aim-tag-pill"
+              onClick={() => applyHudPreset("architect")}
+            >
+              ARCHITECT WIDE
+            </button>
+            <button
+              type="button"
+              className={`aim-tag-pill ${hudLayout.swapDocks ? "active" : ""}`}
+              data-testid="hud-swap-docks-btn"
+              onClick={() =>
+                updateHudLayout((prev) => ({ ...prev, swapDocks: !prev.swapDocks }))
+              }
+            >
+              <ArrowLeftRight size={10} style={{ marginRight: 3, verticalAlign: "middle" }} />
+              SWAP DOCKS
+            </button>
+          </div>
+
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+            <span style={{ opacity: 0.75 }}>TOPBAR:</span>
+            {ALL_TOPBAR_WIDGETS.map((w) => (
+              <button
+                key={w.id}
+                type="button"
+                data-testid={`hud-toggle-topbar-${w.id}`}
+                className={`aim-tag-pill ${hudLayout.topbarVisible[w.id] ? "active" : ""}`}
+                onClick={() =>
+                  updateHudLayout((prev) => ({
+                    ...prev,
+                    topbarVisible: {
+                      ...prev.topbarVisible,
+                      [w.id]: !prev.topbarVisible[w.id],
+                    },
+                  }))
+                }
+              >
+                {hudLayout.topbarVisible[w.id] ? "✓ " : "+ "}
+                {w.id.toUpperCase()}
+              </button>
+            ))}
+
+            <MatrixButton
+              label="LOCK HUD"
+              variant="primary"
+              icon={<Lock size={12} />}
+              data-testid="hud-lock-btn"
+              onClick={() => setHudEditMode(false)}
+            />
+          </div>
+        </div>
+      )}
 
       {actionError && (
         <div className="aim-action-error-banner" data-testid="ui-error-banner">
@@ -1468,168 +2043,14 @@ export const App: React.FC = () => {
       <div
         className={[
           "aim-workspace",
-          leftCollapsed ? "left-collapsed" : "",
-          rightCollapsed ? "right-collapsed" : "",
+          hudLayout.swapDocks ? "docks-swapped" : "",
+          leftSlotCollapsed ? "left-collapsed" : "",
+          rightSlotCollapsed ? "right-collapsed" : "",
         ]
           .filter(Boolean)
           .join(" ")}
       >
-        {/* Left Pane: Calendar + Tags + Vault Tree */}
-        {!leftCollapsed && (
-          <aside className="aim-left-pane" aria-label="Vault Explorer">
-            <CalendarWidget
-              year={calYear}
-              month={calMonth}
-              monthData={calData}
-              activeNotePath={activeCanvasPath ? null : activeNote?.path ?? null}
-              onChangeMonth={(y, m) => {
-                setCalYear(y);
-                setCalMonth(m);
-              }}
-              onSelectDate={handleSelectDailyDate}
-              onSelectWeekly={(wk) => handleSelectWeeklyPeriod(wk, false)}
-              onSelectMonthly={(mo) => handleSelectMonthlyPeriod(mo, false)}
-            />
-
-            {tags.length > 0 && (
-              <div>
-                <div className="aim-section-label">TAGS ({tags.length})</div>
-                <div className="aim-tag-strip">
-                  {tags.slice(0, 14).map((t) => (
-                    <button
-                      key={t.tag}
-                      type="button"
-                      className={`aim-tag-pill ${selectedTag === t.tag ? "active" : ""}`}
-                      onClick={async () => {
-                        if (!activeVaultId) return;
-                        if (selectedTag === t.tag) {
-                          setSelectedTag(null);
-                        } else {
-                          setSelectedTag(t.tag);
-                          try {
-                            const res = await aimApi.search(activeVaultId, t.tag, false);
-                            if (res.results[0]) openNote(res.results[0].path);
-                          } catch (err) {
-                            setActionError(err instanceof Error ? err.message : "Tag search failed");
-                          }
-                        }
-                      }}
-                    >
-                      #{t.tag} ({t.count})
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Visual JSON Canvas 1.0 Boards Section */}
-            {activeVaultId && (canvases.length > 0 || !activeVault?.read_only) && (
-              <div>
-                <div className="aim-tree-header">
-                  <span className="aim-section-label" style={{ marginBottom: 0 }}>
-                    CANVASES ({canvases.length})
-                  </span>
-                  {!activeVault?.read_only && (
-                    <button
-                      type="button"
-                      className="aim-icon-btn"
-                      title="New JSON Canvas (.canvas) Board"
-                      data-testid="new-canvas-btn"
-                      onClick={() => setNewCanvasInputOpen((o) => !o)}
-                    >
-                      <LayoutGrid size={13} />
-                    </button>
-                  )}
-                </div>
-
-                {newCanvasInputOpen && (
-                  <form
-                    style={{ margin: "6px 0", display: "flex", gap: 4 }}
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      handleCreateCanvas(newCanvasName);
-                    }}
-                  >
-                    <input
-                      type="text"
-                      className="aim-input-field"
-                      placeholder="Boards/Map.canvas"
-                      value={newCanvasName}
-                      onChange={(e) => setNewCanvasName(e.target.value)}
-                      autoFocus
-                    />
-                  </form>
-                )}
-
-                {canvases.length > 0 && (
-                  <div className="aim-tree-list" style={{ marginBottom: 6 }}>
-                    {canvases.map((cv) => (
-                      <button
-                        key={cv.path}
-                        type="button"
-                        className={`aim-tree-item ${activeCanvasPath === cv.path ? "active" : ""}`}
-                        style={{ paddingLeft: "8px" }}
-                        onClick={() => openCanvasBoard(cv.path)}
-                      >
-                        <LayoutGrid size={13} />
-                        <span>{cv.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div>
-              <div className="aim-tree-header">
-                <span className="aim-section-label" style={{ marginBottom: 0 }}>
-                  NOTES ({allFiles.length})
-                </span>
-                {!activeVault?.read_only && activeVaultId && (
-                  <button
-                    type="button"
-                    className="aim-icon-btn"
-                    title="New Markdown Note"
-                    onClick={() => setNewNoteInputOpen((o) => !o)}
-                  >
-                    <FilePlus2 size={13} />
-                  </button>
-                )}
-              </div>
-
-              {newNoteInputOpen && (
-                <form
-                  style={{ margin: "6px 0", display: "flex", gap: 4 }}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleCreateNote(newNoteName);
-                  }}
-                >
-                  <input
-                    type="text"
-                    className="aim-input-field"
-                    placeholder="Folder/Note.md"
-                    value={newNoteName}
-                    onChange={(e) => setNewNoteName(e.target.value)}
-                    autoFocus
-                  />
-                </form>
-              )}
-
-              <div className="aim-tree-list">
-                <RecursiveTree
-                  nodes={tree}
-                  activePath={activeCanvasPath ? null : activeNote?.path ?? null}
-                  collapsedFolders={collapsedFolders}
-                  onToggleFolder={(p) =>
-                    setCollapsedFolders((prev) => ({ ...prev, [p]: !prev[p] }))
-                  }
-                  onSelectFile={(p) => openNote(p)}
-                />
-              </div>
-            </div>
-          </aside>
-        )}
+        {hudLayout.swapDocks ? inspectorDockNode : explorerDockNode}
 
         {/* Center Pane: JSON Canvas 1.0 Visual Board, CodeMirror 6 Editor, or Sovereign Welcome Stage */}
         <main className="aim-center-pane">
@@ -1831,54 +2252,7 @@ export const App: React.FC = () => {
           )}
         </main>
 
-        {/* Right Pane: Backlinks, Outline, Force Graph & AI Assistant */}
-        {!rightCollapsed && (
-          <RightInspector
-            vaultId={activeVaultId}
-            activeNotePath={activeNote?.path ?? null}
-            activeNoteEtag={activeNote?.etag ?? null}
-            headings={activeNote?.headings ?? []}
-            noteTasks={activeNote?.tasks ?? []}
-            vaultTasks={vaultTasks}
-            backlinks={backlinks}
-            graph={graph}
-            graphLocalMode={graphLocalMode}
-            themeKey={themeKey}
-            readOnly={Boolean(activeVault?.read_only)}
-            onToggleGraphMode={handleToggleGraphMode}
-            onOpenNote={(p) => openNote(p)}
-            onOpenWikilink={handleOpenWikilink}
-            onJumpToLine={(line) => setJumpToLine({ line, nonce: Date.now() })}
-            onToggleTask={handleToggleTask}
-            onFlushBeforeMutate={async () => {
-              const flushed = await flushCurrentDirtyDraft();
-              return flushed?.etag ?? latestEtagRef.current;
-            }}
-            onAppendTasksToNote={async (newTasks) => {
-              if (!activeVaultId || !activeNoteRef.current || activeVault?.read_only) return;
-              try {
-                const flushed = await flushCurrentDirtyDraft();
-                const baseNote = flushed ?? activeNoteRef.current;
-                const block = newTasks.map((t) => `- [ ] ${t}`).join("\n");
-                const sep = baseNote.content.endsWith("\n") ? "" : "\n";
-                await aimApi.writeNote(activeVaultId, {
-                  path: baseNote.path,
-                  content: `${baseNote.content}${sep}\n${block}\n`,
-                  expected_etag: latestEtagRef.current,
-                });
-                await openNote(baseNote.path, activeVaultId, { skipFlush: true });
-                await refreshVaultSidebars(activeVaultId, baseNote.path);
-              } catch (err) {
-                setActionError(err instanceof Error ? err.message : "Failed to append extracted tasks");
-              }
-            }}
-            onNoteMutated={async () => {
-              if (!activeVaultId || !activeNoteRef.current) return;
-              await openNote(activeNoteRef.current.path, activeVaultId, { skipFlush: true });
-              await refreshVaultSidebars(activeVaultId, activeNoteRef.current.path);
-            }}
-          />
-        )}
+        {hudLayout.swapDocks ? explorerDockNode : inspectorDockNode}
       </div>
 
       {/* Ctrl+K Quick Switcher & Hybrid Omnisearch */}
@@ -1998,40 +2372,26 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Sovereign Hero, 6-Theme Switcher & Buy Me a Coffee Modal */}
-      {themeModalOpen && (
-        <div
-          className="aim-modal-backdrop"
-          onClick={() => setThemeModalOpen(false)}
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="aim-dialog-card" onClick={(e) => e.stopPropagation()}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                padding: "10px 18px",
-                borderBottom: "1px solid var(--aim-border)",
-              }}
-            >
-              <span className="aim-section-label" style={{ marginBottom: 0 }}>
-                A.I.M. MD · SOVEREIGN APPEARANCE & IDENTITY
-              </span>
-              <MatrixButton label="DONE" variant="primary" onClick={() => setThemeModalOpen(false)} />
-            </div>
-            <div className="aim-dialog-body">
-              <SovereignHeroCard compact />
-              <div>
-                <div className="aim-section-label">SELECT INTERFACE THEME (6 CANONICAL PALETTES)</div>
-                <ThemeSwatchGrid activeTheme={themeKey} onSelectTheme={setThemeKey} />
-              </div>
-              <CoffeeSupportCard />
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Multi-Tab Sovereign Settings, HUD Layout & User Guide Modal */}
+      <SettingsModal
+        open={settingsModalOpen}
+        initialTab={settingsInitialTab}
+        themeKey={themeKey}
+        hudLayout={hudLayout}
+        hudEditMode={hudEditMode}
+        activeVault={activeVault}
+        openTaskCount={vaultTasks.filter((t) => !t.checked).length}
+        onClose={() => setSettingsModalOpen(false)}
+        onSelectTheme={setThemeKey}
+        onUpdateHudLayout={updateHudLayout}
+        onApplyPreset={applyHudPreset}
+        onToggleHudEditMode={(next) => setHudEditMode((cur) => (next !== undefined ? next : !cur))}
+        onOpenMountVault={() => setNewVaultModalOpen(true)}
+        onOpenUnmountVault={() => setConfirmUnmountVaultOpen(true)}
+        onOpenSync={() => setSyncModalOpen(true)}
+        onOpenTasks={() => setTasksModalOpen(true)}
+        onOpenPublish={() => setPublishModalOpen(true)}
+      />
 
       {/* Register Local Vault Modal */}
       {newVaultModalOpen && (

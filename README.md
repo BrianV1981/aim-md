@@ -2,6 +2,8 @@
 
 > **Own your stack. Don't rent a seat.**
 > 100% open-source (Apache-2.0), paywall-free, local-first Markdown, Calendar & AI-Native Knowledge OS — built to replace closed-source Obsidian across Windows, Linux, macOS, Android, and iOS.
+>
+> 📖 **New User? Read the Complete Step-by-Step Manual:** **[USER_GUIDE.md](USER_GUIDE.md)** *(also built directly into the app under **⚙️ Settings → User Guide**)*
 
 ## Why `aim-md` Exists
 Obsidian popularised local Markdown vaults, then locked cross-device sync and static publishing behind `$4–$16/mo` paywalls while leaving calendar workflows, structured queries, tasks, Kanban boards, and local AI agents scattered across fragile, unsandboxed community JS plugins.
