@@ -45,6 +45,7 @@ import {
 import { CalendarWidget } from "./components/CalendarWidget";
 import { CanvasBoard } from "./components/CanvasBoard";
 import { CodeMirrorEditor } from "./components/CodeMirrorEditor";
+import { FolderNavigator } from "./components/FolderNavigator";
 import { KanbanBoard } from "./components/KanbanBoard";
 import { MarkdownPreview } from "./components/MarkdownPreview";
 import {
@@ -198,8 +199,12 @@ export const App: React.FC = () => {
   const [quickOpen, setQuickOpen] = useState(false);
   const [newVaultModalOpen, setNewVaultModalOpen] = useState(false);
   const [newVaultName, setNewVaultName] = useState("");
+  const [newVaultNameManual, setNewVaultNameManual] = useState(false);
   const [newVaultPath, setNewVaultPath] = useState("");
   const [newVaultReadOnly, setNewVaultReadOnly] = useState(false);
+  const [vaultFolderJump, setVaultFolderJump] = useState<{ path: string; nonce: number } | null>(
+    null
+  );
 
   const [newNoteInputOpen, setNewNoteInputOpen] = useState(false);
   const [newNoteName, setNewNoteName] = useState("");
@@ -1349,8 +1354,10 @@ export const App: React.FC = () => {
       setVaults(list.vaults);
       setActiveVaultId(res.active_vault_id);
       setNewVaultName("");
+      setNewVaultNameManual(false);
       setNewVaultPath("");
       setNewVaultReadOnly(false);
+      setVaultFolderJump(null);
       setNewVaultModalOpen(false);
       setActionError(null);
     } catch (err) {
@@ -2393,7 +2400,7 @@ export const App: React.FC = () => {
         onOpenPublish={() => setPublishModalOpen(true)}
       />
 
-      {/* Register Local Vault Modal */}
+      {/* Register Local Vault Modal with Interactive Cross-OS Folder Navigator */}
       {newVaultModalOpen && (
         <div
           className="aim-modal-backdrop"
@@ -2401,25 +2408,59 @@ export const App: React.FC = () => {
           role="dialog"
           aria-modal="true"
         >
-          <div className="aim-dialog-card" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="aim-dialog-card"
+            style={{ width: "min(680px, 94vw)", maxHeight: "90vh", overflowY: "auto" }}
+            onClick={(e) => e.stopPropagation()}
+            data-testid="mount-vault-modal"
+          >
             <form className="aim-dialog-body" onSubmit={handleAddVaultSubmit}>
               <div className="aim-section-label">MOUNT LOCAL MARKDOWN VAULT</div>
+
+              <FolderNavigator
+                selectedPath={newVaultPath}
+                jumpRequest={vaultFolderJump}
+                onSelectFolder={(folderPath, folderName) => {
+                  setNewVaultPath(folderPath);
+                  if (!newVaultNameManual) {
+                    const cleanLabel = folderName.replace(/^[\\/]+|[\\/]+$/g, "") || "Vault";
+                    setNewVaultName(cleanLabel);
+                  }
+                }}
+              />
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 6 }}>
+                <input
+                  type="text"
+                  className="aim-input-field"
+                  placeholder="Absolute Directory Path (e.g. ~/Notes or D:\Vaults\Notes)"
+                  value={newVaultPath}
+                  onChange={(e) => setNewVaultPath(e.target.value)}
+                  required
+                />
+                <MatrixButton
+                  label="GO"
+                  variant="outline"
+                  onClick={() => {
+                    if (newVaultPath.trim()) {
+                      setVaultFolderJump({ path: newVaultPath.trim(), nonce: Date.now() });
+                    }
+                  }}
+                />
+              </div>
+
               <input
                 type="text"
                 className="aim-input-field"
                 placeholder="Vault Display Name (e.g. Personal Notes)"
                 value={newVaultName}
-                onChange={(e) => setNewVaultName(e.target.value)}
+                onChange={(e) => {
+                  setNewVaultName(e.target.value);
+                  setNewVaultNameManual(Boolean(e.target.value.trim()));
+                }}
                 required
               />
-              <input
-                type="text"
-                className="aim-input-field"
-                placeholder="Absolute Directory Path (e.g. ~/Notes or D:\Vaults\Notes)"
-                value={newVaultPath}
-                onChange={(e) => setNewVaultPath(e.target.value)}
-                required
-              />
+
               <label className="aim-task-row">
                 <input
                   type="checkbox"

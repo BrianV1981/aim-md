@@ -29,6 +29,7 @@ from aim_md.ai_assistant import AiVaultAssistant
 from aim_md.calendar_engine import CalendarEngine
 from aim_md.canvas_engine import CanvasEngine
 from aim_md.crypto_aimenc1 import AIMENC1Error, MAX_UNTRUSTED_PBKDF2_ITERATIONS, decrypt_bytes, encrypt_bytes
+from aim_md.fs_browser import browse_host_directory, create_host_subdirectory
 from aim_md.kanban_engine import KanbanEngine
 from aim_md.markdown_index import MarkdownIndex, compute_fenced_line_numbers
 from aim_md.media_bridge import STREAM_CHUNK_BYTES, MediaBridge
@@ -68,6 +69,11 @@ class RegisterVaultRequest(BaseModel):
     templates_folder: str = "Templates"
     read_only: bool = False
     activate: bool = True
+
+
+class CreateHostFolderRequest(BaseModel):
+    parent_path: str
+    name: str
 
 
 class WriteNoteRequest(BaseModel):
@@ -588,6 +594,35 @@ def create_app(
                 status_code=403,
                 detail="Dynamic vault mounting over non-loopback HTTP is disabled unless AIM_MD_ALLOW_DYNAMIC_VAULTS=1.",
             )
+
+    @app.get("/api/fs/browse")
+    def browse_filesystem(
+        path: str | None = Query(default=None),
+        show_hidden: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        _require_dynamic_vault_mutation_allowed()
+        try:
+            return browse_host_directory(raw_path=path, show_hidden=show_hidden)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/fs/mkdir")
+    def make_filesystem_folder(req: CreateHostFolderRequest) -> dict[str, Any]:
+        _require_dynamic_vault_mutation_allowed()
+        try:
+            return create_host_subdirectory(req.parent_path, req.name)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except FileExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/vaults")
     def register_vault(req: RegisterVaultRequest) -> dict[str, Any]:

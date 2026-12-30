@@ -1,7 +1,8 @@
 import React, { useState } from "react";
-import { Globe } from "lucide-react";
+import { FolderOpen, Globe } from "lucide-react";
 import { aimApi, PublishSiteResponse } from "../api/client";
 import { AIM_THEME_LIST, AimThemeKey } from "../theme/themes";
+import { FolderNavigator } from "./FolderNavigator";
 import { MatrixButton } from "./MatrixControls";
 
 export const PublishModal: React.FC<{
@@ -12,6 +13,7 @@ export const PublishModal: React.FC<{
 }> = ({ open, vaultId, defaultTheme, onClose }) => {
   const [siteTitle, setSiteTitle] = useState("A.I.M. MD Knowledge Base");
   const [outputDir, setOutputDir] = useState("");
+  const [browseOpen, setBrowseOpen] = useState(false);
   const [filterTag, setFilterTag] = useState("");
   const [filterFolder, setFilterFolder] = useState("");
   const [publishAll, setPublishAll] = useState(false);
@@ -79,14 +81,30 @@ export const PublishModal: React.FC<{
             required
           />
 
-          <input
-            type="text"
-            className="aim-input-field"
-            placeholder="Target Output Directory (outside vault root, e.g. C:\Sites\public-wiki)"
-            value={outputDir}
-            onChange={(e) => setOutputDir(e.target.value)}
-            required
-          />
+          <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 6 }}>
+            <input
+              type="text"
+              className="aim-input-field"
+              placeholder="Target Output Directory (outside vault root, e.g. C:\Sites\public-wiki)"
+              value={outputDir}
+              onChange={(e) => setOutputDir(e.target.value)}
+              required
+            />
+            <MatrixButton
+              label={browseOpen ? "HIDE FOLDERS" : "BROWSE…"}
+              variant="outline"
+              icon={<FolderOpen size={13} />}
+              onClick={() => setBrowseOpen((o) => !o)}
+            />
+          </div>
+
+          {browseOpen && (
+            <FolderNavigator
+              initialPath={outputDir}
+              selectedPath={outputDir}
+              onSelectFolder={(folderPath) => setOutputDir(folderPath)}
+            />
+          )}
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
             <input

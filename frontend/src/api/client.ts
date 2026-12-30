@@ -175,6 +175,42 @@ export interface CanvasFilePreview {
   excerpt: string;
 }
 
+export interface FsQuickRoot {
+  label: string;
+  kind: string;
+  path: string;
+}
+
+export interface FsBreadcrumb {
+  label: string;
+  path: string;
+}
+
+export interface FsVaultHint {
+  has_obsidian: boolean;
+  has_aim_md: boolean;
+  has_daily_notes: boolean;
+  md_count: number;
+  is_vault_candidate: boolean;
+}
+
+export interface FsDirectoryEntry extends FsVaultHint {
+  name: string;
+  path: string;
+}
+
+export interface FsBrowseResponse {
+  current_path: string;
+  current_name: string;
+  parent_path: string | null;
+  breadcrumbs: FsBreadcrumb[];
+  quick_roots: FsQuickRoot[];
+  current_hint: FsVaultHint;
+  directories: FsDirectoryEntry[];
+  permission_denied: boolean;
+  truncated: boolean;
+}
+
 export interface CanvasBoardPayload {
   path: string;
   name: string;
@@ -916,4 +952,18 @@ export const aimApi = {
       method: "DELETE",
     });
   },
+
+  browseFilesystem: (path?: string, showHidden = false) => {
+    const qs = new URLSearchParams();
+    if (path && path.trim()) qs.set("path", path.trim());
+    if (showHidden) qs.set("show_hidden", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<FsBrowseResponse>(`/api/fs/browse${suffix}`);
+  },
+
+  createHostFolder: (parentPath: string, name: string) =>
+    requestJson<{ name: string; path: string }>("/api/fs/mkdir", {
+      method: "POST",
+      body: JSON.stringify({ parent_path: parentPath, name }),
+    }),
 };

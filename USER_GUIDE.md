@@ -34,9 +34,9 @@
 
 1. **Desktop App (`aim-md-desktop`) or Local Web/PWA (`aim-md serve`):**
    - Launch the native Tauri desktop app, or run `.\aim-md.ps1 serve --vault "D:\Notes"` (Windows) / `./aim-md serve --vault ~/Notes` (Linux/macOS).
-2. **Mounting Multiple Vaults:**
+2. **Mounting Multiple Vaults (Built-In Folder Navigator):**
    - Click **`+ VAULT`** in the top bar (or open **⚙️ Settings → Vault & Tools → Mount Local Vault**).
-   - Give the vault a display name and paste its folder path (for example, your existing Obsidian vault, `Daily Notes`, or a project `docs/` folder).
+   - Browse your drives (`C:`, `D:`, `Home`, `Documents`, `Desktop`) visually in the built-in **Folder Navigator** — existing Obsidian and Markdown folders are highlighted automatically with **`OBSIDIAN VAULT`** and **`.md`** count badges, clicking a folder auto-fills the display name, and **`+ NEW FOLDER`** lets you create a fresh vault folder right in place (power users can also paste any path directly and click **`GO`**).
    - Check **Read-Only Mode** anytime you want strict guarantee that `aim-md` will never modify a single byte on disk.
 3. **Switching or Unmounting Vaults:**
    - Use the vault dropdown in the top-left header to switch between registered vaults instantaneously. Unmounting a vault only removes it from the dropdown — your files on disk are never deleted.
