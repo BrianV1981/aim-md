@@ -41,3 +41,17 @@ Commands:
 * **`aim sessions`** / **`aim search-sessions "<query>"`**: Browse or FTS5-search archived project sessions in `joshua_os/archive/history.db`.
 * **`aim audit [-n 5]`** / **`aim recall "<query>"`** / **`aim delegate "<instruction>" --files ...`**: LLM-assisted synthesis and parallel multi-file analysis via `reasoning_utils.py`.
 * **`aim clean`** / **`aim purge [--yes]`** / **`aim uninstall [--yes] [--purge-memory]`**: Rolling archive maintenance, `joshua_os/` memory reset, or safe J.O.S.H.U.A.-only uninstallation (preserving host repo files).
+
+## 4. A.I.M. MD Sovereign Vault CLI (`aim-md`) & Stdio MCP (`aim-md-mcp`)
+Available via `./aim-md` (POSIX), `.\aim-md.ps1` / `aim-md.cmd` (Windows), or installed `.venv` entry points (`aim-md`, `aim-md-mcp`). Pass `--config <path>` to target a specific `aim-md.yaml` vault registry.
+
+* **`aim-md serve [--host 127.0.0.1] [--port 8765] [--vault <dir>] [--read-only] [--config <yaml>]`**: Launch the local FastAPI vault daemon and 6-theme Emerald Matrix PWA.
+* **`aim-md vaults {list|add|use|remove}`**: Inspect, register, switch active, or unregister Markdown vaults in `aim-md.yaml` (`--json` supported).
+* **`aim-md write <rel_path> (--content <text> | --stdin) [--append] [--expected-etag <sha256>] [--create-only] [--vault <id|dir>] [--json]`**: Atomically create, update (with `409` SHA-256 ETag concurrency guard), or append to any Markdown note and index immediately.
+* **`aim-md read <rel_path> [--vault <id|dir>] [--json]`**: Read a vault note with strict `realpath` containment.
+* **`aim-md daily [today|YYYY-MM-DD] [--create/--no-create] [--append <text>] [--vault <id|dir>] [--json]`**: Open, render from `Templates/Daily.md`, or atomically append to a Daily Note.
+* **`aim-md index [--rebuild] [--semantic]`** / **`aim-md search <query> [--limit 20] [--semantic/--no-semantic] [--json]`**: Build/query SQLite FTS5 + LanceDB `nomic-embed-text` hybrid RRF search.
+* **`aim-md query <expr> [--syntax aim-query|dataview] [--json]`** / **`aim-md tasks [--status open|done|all] [--tag <tag>] [--folder <dir>] [--json]`** / **`aim-md backlinks <rel_path> [--json]`**: Structured YAML/DQL queries, global task rollups, and graph link inspection.
+* **`aim-md sync {status|run}`** / **`aim-md encrypt <in> <out>`** / **`aim-md decrypt <in> <out>`**: Multi-device `diff3` sync (`peer`, `webdav`, `s3`, `git`) and `AIMENC1` AES-256-GCM file encryption.
+* **`aim-md publish <output_dir> [--title ...] [--tag ...] [--folder ...] [--theme emerald|oled|light|navy|cyber|amber] [--all] [--json]`**: Export a zero-paywall 6-theme static HTML site (`publish: true` opt-in by default).
+* **`aim-md-mcp [--vault <dir>] [--config <yaml>] [--read-only]`** (or `aim-md mcp`): Start the FastMCP stdio JSON-RPC 2.0 server exposing `vault_list`, `vault_search`, `vault_read`, `vault_write`, `vault_daily_append`, `vault_query`, `vault_query_tasks`, and `vault_backlinks`.
