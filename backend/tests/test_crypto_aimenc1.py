@@ -6,7 +6,7 @@ import struct
 from pathlib import Path
 import pytest
 
-from app.crypto_aimenc1 import (
+from aim_md.crypto_aimenc1 import (
     AIMENC1Error,
     HEADER_LEN,
     MAGIC,

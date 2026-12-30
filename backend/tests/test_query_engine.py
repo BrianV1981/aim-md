@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.markdown_index import MarkdownIndex
-from app.query_engine import QueryEngine
+from aim_md.markdown_index import MarkdownIndex
+from aim_md.query_engine import QueryEngine
 
 
 def _seed_query_vault(vault: Path) -> MarkdownIndex:

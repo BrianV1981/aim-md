@@ -18,8 +18,15 @@ Obsidian popularised local Markdown vaults, then locked cross-device sync and st
 
 ## Quickstart (`v0.4.0`)
 
-### 1. Build the Frontend Bundle
+### 1. Set Up Python Backend & Build Frontend Bundle
 ```powershell
+# Windows (PowerShell)
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".\backend[dev]"
+
+# Linux / WSL / macOS
+# python3 -m venv .venv && ./.venv/bin/pip install -e "./backend[dev]"
+
 cd frontend
 npm install
 npm run build
@@ -75,15 +82,15 @@ $env:AIM_MD_SYNC_PASSPHRASE = "your-sovereign-passphrase"
 
 ### 5. Run Test Suites
 ```powershell
-# Backend pytest suite (39 tests)
-cd backend
-..\joshua_os\venv\Scripts\python.exe -m pytest -v
+# Backend pytest suite
+.\.venv\Scripts\python.exe -m pytest backend/tests -v
+# POSIX: ./.venv/bin/pytest backend/tests -v
 
-# Frontend Vitest suite (10 tests)
-cd ..\frontend
+# Frontend Vitest suite
+cd frontend
 npm test
 
-# Desktop Tauri v2 Rust tests (2 tests)
+# Desktop Tauri v2 Rust tests
 cd ..\desktop\src-tauri
 cargo test
 ```

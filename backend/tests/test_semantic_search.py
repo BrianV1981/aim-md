@@ -5,8 +5,8 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from app.markdown_index import MarkdownIndex
-from app.semantic_search import SemanticSearchEngine
+from aim_md.markdown_index import MarkdownIndex
+from aim_md.semantic_search import SemanticSearchEngine
 
 
 def _deterministic_embed(texts: list[str]) -> list[list[float]]:

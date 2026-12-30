@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.kanban_engine import KanbanEngine
-from app.markdown_index import MarkdownIndex
-from app.vault_fs import VaultFS
+from aim_md.kanban_engine import KanbanEngine
+from aim_md.markdown_index import MarkdownIndex
+from aim_md.vault_fs import VaultFS
 
 
 def test_parse_move_add_and_preserve_obsidian_kanban_markdown(tmp_path: Path) -> None:

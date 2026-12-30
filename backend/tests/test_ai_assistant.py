@@ -5,10 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from app.ai_assistant import AiVaultAssistant, SecretBroker
-from app.markdown_index import MarkdownIndex
-from app.semantic_search import SemanticSearchEngine
-from app.vault_fs import VaultFS
+from aim_md.ai_assistant import AiVaultAssistant, SecretBroker
+from aim_md.markdown_index import MarkdownIndex
+from aim_md.semantic_search import SemanticSearchEngine
+from aim_md.vault_fs import VaultFS
 
 
 def test_secret_broker_resolves_aim_vault_lease_and_keyring_without_plaintext_env(monkeypatch) -> None:

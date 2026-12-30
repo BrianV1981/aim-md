@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.merge_engine import three_way_merge
+from aim_md.merge_engine import three_way_merge
 
 
 def test_clean_non_overlapping_concurrent_edits_merge_deterministically() -> None:

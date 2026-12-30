@@ -1,9 +1,11 @@
-# J.O.S.H.U.A. OS & GitOps
-workspace/
-joshua_os/venv/
-joshua_os/memory_lance/
-joshua_os/archive/
-archive/
+# J.O.S.H.U.A. Local OS, Worktrees & Audit Artifacts
+/joshua_os/
+/aim
+/aim.ps1
+/aim.cmd
+/workspace/
+/archive/
+/artifacts/
 .aim_temp_clone/
 
 # Python
@@ -11,12 +13,16 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+backend/.venv/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
 *.egg-info/
+backend/*.egg-info/
 dist/
 build/
+backend/dist/
+backend/build/
 
 # Frontend / Node / Vite
 node_modules/
@@ -35,6 +41,7 @@ desktop/src-tauri/gen/
 *.db
 *.db-wal
 *.db-shm
+*.lance/
 .env
 .env.*
 !.env.example

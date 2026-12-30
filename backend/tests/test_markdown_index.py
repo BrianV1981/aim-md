@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.markdown_index import MarkdownIndex
+from aim_md.markdown_index import MarkdownIndex
 
 
 def test_parse_and_index_frontmatter_wikilinks_backlinks_tags_and_tasks(tmp_path: Path) -> None:

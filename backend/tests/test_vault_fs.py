@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 import pytest
 
-from app.vault_fs import (
+from aim_md.vault_fs import (
     ConcurrencyConflictError,
     NoteNotFoundError,
     PathContainmentError,

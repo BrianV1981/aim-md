@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "aim-md"
 version = "0.4.0"
 description = "A.I.M. MD — Open-source, paywall-free, local-first Markdown, Calendar & AI-Native Knowledge OS"
-readme = "../README.md"
+readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
 authors = [{ name = "Brian (@BrianV1981)" }]
@@ -32,8 +32,12 @@ dev = [
 ]
 
 [project.scripts]
-aim-md = "app.cli:main"
-aim-md-mcp = "app.mcp_server:main"
+aim-md = "aim_md.cli:main"
+aim-md-mcp = "aim_md.mcp_server:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["aim_md*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

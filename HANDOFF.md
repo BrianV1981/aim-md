@@ -11,7 +11,7 @@
 | Session | Work | Status |
 |---------|------|--------|
 | `0b42fcf7` | Performed live empirical market scan of `obsidianmd/obsidian-releases` (`12,353` plugins analyzed across `40M+` combined top-category downloads) and locked product differentiation (100% `.md` vault fidelity + top demand clusters baked natively into core; zero unsandboxed JS plugins; kept separate from `aim-mobile-backup`) | ✅ RESOLVED |
-| `088e159f` | Scaffolded `C:\Users\kingb\aim-md` with clean non-contributor J.O.S.H.U.A. OS (`v1.8.0` shared MCP engine), Apache-2.0 `LICENSE` + `NOTICE`, `.gitignore`, `README.md`, personalized `AGENTS.md` (5 hard invariants), seeded `memory-wiki/` (`index.md`, `log.md`, `pages/architecture_and_master_plan.md`, `pages/obsidian_plugin_demand_matrix.md`), verified `.\aim.ps1 doctor`, indexed LanceDB (`.\aim.ps1 index`), registered `aim-md` in A-Mail (`agy-desktop-sidecar`), and created clean initial `main` commit | ✅ RESOLVED |
+| `088e159f` | Scaffolded `<repo-root>` with clean non-contributor J.O.S.H.U.A. OS (`v1.8.0` shared MCP engine), Apache-2.0 `LICENSE` + `NOTICE`, `.gitignore`, `README.md`, personalized `AGENTS.md` (5 hard invariants), seeded `memory-wiki/` (`index.md`, `log.md`, `pages/architecture_and_master_plan.md`, `pages/obsidian_plugin_demand_matrix.md`), verified `.\aim.ps1 doctor`, indexed LanceDB (`.\aim.ps1 index`), registered `aim-md` in A-Mail (`agy-desktop-sidecar`), and created clean initial `main` commit | ✅ RESOLVED |
 | `fbdd15ff` | Published public Apache-2.0 repo `BrianV1981/aim-md`, shipped **Phase 1 (`v0.1.0`, Issue `#1`)** via GitOps worktree: FastAPI multi-vault engine (`19/19` `pytest` tests: `vault_registry.py`, `vault_fs.py` with `realpath`/NTFS junction guard & SHA-256 ETag `409` concurrency, `markdown_index.py` UTF-8 BOM-safe YAML/wikilinks/tags/tasks + SQLite FTS5, `calendar_engine.py`, `semantic_search.py` LanceDB RRF hybrid search, `aim-md` CLI) + React/Vite/CodeMirror 6 6-Theme Emerald Matrix PWA (`4/4` `vitest` tests + live browser visual verification) | ✅ RESOLVED |
 | `fbdd15ff` | Shipped **Phase 2 (`v0.2.0`, Issue `#2`, `20b00ec`)** via GitOps worktree: `query_engine.py` (`aim-query` YAML + `dataview` DQL), `kanban_engine.py` (`## Column` / `- [ ] Card` atomic Kanban), `media_bridge.py` (`aim-recorder` Schema v2.1 `.props` bookmarks/photos/provenance/geotags + HTTP `206` byte-range audio streaming + MMS strips), `aim-md query` & `aim-md tasks` CLI (`24/24` `pytest` tests), frontend `QueryBlockCard`/`MediaEmbedCard`/`KanbanBoard`/`TasksModal` (`6/6` `vitest` tests + live browser QA), and `desktop/src-tauri/` Tauri v2 native desktop shell (`2/2` Cargo unit tests) | ✅ RESOLVED |
 | `fbdd15ff` | Shipped **Phase 3 (`v0.3.0`, Issue `#3`, `dfdfa36`)** via GitOps worktree: `crypto_aimenc1.py` (`AIMENC1\0` 41-byte AAD header + `PBKDF2-HMAC-SHA256` 210k + `AES-256-GCM`), `merge_engine.py` (`diff3` 3-way merge + conflict-copy fallback), `sigv4.py` (AWS SigV4), `sync_engine.py` (LAN/Tailscale Peer, WebDAV, S3/R2, Git + `aim-md sync` & `aim-md encrypt/decrypt` CLI, `34/34` `pytest` tests), and frontend IndexedDB `offlineQueue.ts` + `SyncModal.tsx` (`8/8` `vitest` tests + live two-daemon peer sync browser QA) | ✅ RESOLVED |
@@ -20,7 +20,7 @@
 ---
 
 ## 1. PROJECT IDENTITY
-**A.I.M. MD** (`C:\Users\kingb\aim-md`, Apache-2.0 License + `NOTICE`) is a **100% open-source, paywall-free, local-first Markdown, Calendar & AI-Native Knowledge OS** built to replace closed-source Obsidian across Windows, Linux, Android, and iOS.
+**A.I.M. MD** (`aim-md`, Apache-2.0 License + `NOTICE`) is a **100% open-source, paywall-free, local-first Markdown, Calendar & AI-Native Knowledge OS** built to replace closed-source Obsidian across Windows, Linux, Android, and iOS.
 
 - **Locked Architecture (ADR-001):**
   - **Backend (`backend/`):** Python 3.14 **FastAPI** local vault daemon + `watchdog` live reload + SQLite FTS5 + **LanceDB hybrid semantic search** (`nomic-embed-text`) + plain-text CLI (`aim-md`).
@@ -73,17 +73,17 @@ Inside `.\aim.ps1 fix phase-1` (or GitHub Issue `#1` if remote is created):
 ---
 
 ## 3. HOST ENVIRONMENT & VERIFIED TOOLCHAINS (`2026-12-28`)
-- **OS:** Windows 11 + WSL2 Ubuntu (shared A-Mail mailbox at `C:\Users\kingb\.aim\mailbox` ↔ `/mnt/c/Users/kingb/.aim/mailbox`).
+- **OS:** Windows 11 + WSL2 Ubuntu (shared A-Mail mailbox at `%USERPROFILE%\.aim\mailbox` ↔ `~/.aim/mailbox`).
 - **Pre-Installed Toolchains:**
-  - **Python:** `3.14.3` (J.O.S.H.U.A. venv with `lancedb`, `fastmcp`, `cryptography`, `pytest`, `uvicorn`, `starlette`, `pydantic`, `watchfiles`) ✅ READY
-  - **Node.js / npm:** `C:\Program Files\nodejs\node.exe` ✅ READY
-  - **Rust / Cargo (for Tauri v2):** `C:\Users\kingb\.cargo\bin\cargo.exe` & `rustc.exe` ✅ READY
+  - **Python:** `3.14.3` (`.venv` / local venv with `lancedb`, `fastmcp`, `cryptography`, `pytest`, `uvicorn`, `starlette`, `pydantic`, `watchfiles`) ✅ READY
+  - **Node.js / npm:** `node` & `npm` ✅ READY
+  - **Rust / Cargo (for Tauri v2):** `%USERPROFILE%\.cargo\bin\cargo.exe` & `rustc.exe` ✅ READY
 - **Sibling Ecosystem Workspaces (Reference for Brand & Wire Parity):**
-  - `C:\Users\kingb\aim-mobile-backup` (`AIMENC1` crypto spec + 6-theme Emerald Matrix tokens + `AimMatrixScramble`)
-  - `C:\Users\kingb\aim-recorder` (Schema v2.1 `.props/<stem>.json` + `.props/media/*.jpg` + `.m4a`/`.ogg`/`.flac`)
-  - `C:\Users\kingb\aim-vault` (Zero-trust harness-agnostic secret broker)
-  - WSL2 `~/aim-calendar` (Live `YYYY-MM-DD.md` Daily Notes + audio diarization pipeline)
-- **A-Mail Identity:** Registered as `aim-md` (`driver=agy-desktop-sidecar`, `--cwd C:\Users\kingb\aim-md`).
+  - `../aim-mobile-backup` (`AIMENC1` crypto spec + 6-theme Emerald Matrix tokens + `AimMatrixScramble`)
+  - `../aim-recorder` (Schema v2.1 `.props/<stem>.json` + `.props/media/*.jpg` + `.m4a`/`.ogg`/`.flac`)
+  - `../aim-vault` (Zero-trust harness-agnostic secret broker)
+  - `~/aim-calendar` (Live `YYYY-MM-DD.md` Daily Notes + audio diarization pipeline)
+- **A-Mail Identity:** Registered as `aim-md` (`driver=agy-desktop-sidecar`, `--cwd <repo-root>`).
 
 ---
 
@@ -98,7 +98,7 @@ Inside `.\aim.ps1 fix phase-1` (or GitHub Issue `#1` if remote is created):
 ---
 
 ## 5. KEY PATHS
-- **Project Root:** `C:\Users\kingb\aim-md`
+- **Project Root:** `.` (`aim-md`)
 - **Constitution:** `.\AGENTS.md`
 - **J.O.S.H.U.A. CLI Launcher:** `.\aim.ps1` / `.\aim.cmd`
 - **Memory Wiki:** `.\memory-wiki\index.md`, `.\memory-wiki\log.md`, `.\memory-wiki\pages\architecture_and_master_plan.md`, `.\memory-wiki\pages\obsidian_plugin_demand_matrix.md`
@@ -113,6 +113,6 @@ Inside `.\aim.ps1 fix phase-1` (or GitHub Issue `#1` if remote is created):
 ---
 
 ## 7. IMMEDIATE NEXT STEPS
-1. Run `.\aim.ps1 doctor`, `git status -sb`, and `aim-mail --mailbox-dir "C:\Users\kingb\.aim\mailbox" inbox aim-md --state active`.
+1. Run `.\aim.ps1 doctor`, `git status -sb`, and `aim-mail inbox aim-md --state active`.
 2. All 4 blueprint phases (`v0.1.0 → v0.4.0`) are shipped and verified on `origin/main` (`39/39` `pytest`, `10/10` `vitest`, `2/2` Rust `cargo test`).
 3. Await Operator Brian's next directive (e.g., pointing `.\aim-md.ps1 serve` at live vaults, packaging a signed Windows installer via `cargo tauri build`, or extending mobile/Tailscale workflows).

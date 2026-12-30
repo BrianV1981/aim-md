@@ -9,9 +9,9 @@ import wave
 from pathlib import Path
 from fastapi.testclient import TestClient
 
-from app.main import create_app
-from app.media_bridge import MediaBridge
-from app.vault_fs import PathContainmentError, VaultFS
+from aim_md.main import create_app
+from aim_md.media_bridge import MediaBridge
+from aim_md.vault_fs import PathContainmentError, VaultFS
 
 
 def _write_mini_wav(path: Path, duration_ms: int = 250) -> str:

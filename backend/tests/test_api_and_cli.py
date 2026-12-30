@@ -7,8 +7,8 @@ from pathlib import Path
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
 
-from app.cli import cli
-from app.main import create_app
+from aim_md.cli import cli
+from aim_md.main import create_app
 
 
 def test_fastapi_vault_lifecycle_etag_conflict_calendar_and_search(tmp_path: Path) -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 import pytest
 
-from app.vault_registry import VaultRegistry
+from aim_md.vault_registry import VaultRegistry
 
 
 def test_register_switch_and_persist_multiple_vaults(tmp_path: Path) -> None:

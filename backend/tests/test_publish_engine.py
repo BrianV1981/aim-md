@@ -6,9 +6,9 @@ import json
 from pathlib import Path
 import pytest
 
-from app.markdown_index import MarkdownIndex
-from app.publish_engine import PublishEngine
-from app.vault_fs import VaultFS
+from aim_md.markdown_index import MarkdownIndex
+from aim_md.publish_engine import PublishEngine
+from aim_md.vault_fs import VaultFS
 
 
 def test_static_site_export_generates_6_theme_html_backlinks_search_and_blocks_xss(tmp_path: Path) -> None:

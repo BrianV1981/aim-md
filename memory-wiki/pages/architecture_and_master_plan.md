@@ -31,15 +31,19 @@
 ```text
 aim-md/
 ├── backend/
-│   ├── app/
+│   ├── aim_md/
 │   │   ├── main.py              # FastAPI app + SPA static serving + WebSocket live-reload
-│   │   ├── config.py            # Multi-vault registry (~/.aim/aim-md.yaml)
+│   │   ├── vault_registry.py    # Multi-vault registry (~/.aim/aim-md.yaml)
 │   │   ├── vault_fs.py          # Containment-guarded atomic read/write + watchdog watcher
 │   │   ├── markdown_index.py    # Incremental YAML frontmatter, [[wikilinks]], #tags, - [ ] tasks, SQLite FTS5
 │   │   ├── semantic_search.py   # LanceDB hybrid vector + FTS search (nomic-embed-text)
-│   │   ├── calendar_engine.py   # YYYY-MM-DD.md daily/weekly notes + dynamic template expansion
-│   │   ├── query_engine.py      # Native Dataview replacement (YAML frontmatter table/card/task queries)
+│   │   ├── calendar_engine.py   # YYYY-MM-DD.md daily notes + dynamic template expansion
+│   │   ├── query_engine.py      # Native Dataview replacement (YAML frontmatter & DQL queries)
+│   │   ├── kanban_engine.py     # Markdown Kanban board parser & atomic card mutations
 │   │   ├── media_bridge.py      # Native aim-recorder v2.1 (.m4a/.ogg/.flac + bookmarks/photos) & MMS viewer
+│   │   ├── crypto_aimenc1.py    # AIMENC1 41-byte AAD header + PBKDF2-HMAC-SHA256 + AES-256-GCM
+│   │   ├── merge_engine.py      # Deterministic pure-Python diff3 3-way line merge
+│   │   ├── sigv4.py             # Pure-Python AWS Signature Version 4 signer
 │   │   ├── sync_engine.py       # LAN/Tailscale, WebDAV, S3/R2, Git + AIMENC1 + diff3 3-way merge
 │   │   ├── mcp_server.py        # FastMCP stdio JSON-RPC 2.0 server (8 containment-guarded vault tools)
 │   │   ├── ai_assistant.py      # Zero-trust aim-vault / Keyring / Ollama RAG & auto-link copilot
@@ -57,7 +61,7 @@ aim-md/
 ## 4. Phased Delivery Roadmap (`v0.1.0 → v0.4.0`)
 
 ### Phase 1 (`v0.1.0`) — Sovereign Vault, CodeMirror 6 Editor, Calendar & Hybrid Search (✅ SHIPPED)
-- **Backend (`backend/app/`, `19/19` `pytest` tests passing):**
+- **Backend (`backend/aim_md/`, `19/19` `pytest` tests passing):**
   1. Multi-vault atomic YAML registry (`vault_registry.py` + `config.py`, `~/.aim/aim-md.yaml` with `AIM_MD_CONFIG` override and flat `aim-calendar` vs `Daily Notes/` auto-detection).
   2. Containment-hardened atomic `vault_fs.py` enforcing `os.path.realpath()` (tested against `..`, absolute paths, protected `.git`/`.aim-md`, and Windows NTFS directory junctions), SHA-256 ETag optimistic concurrency (`409 Conflict` + `save_conflict_copy`), read-only vault guards, and `watchdog` live WebSocket change streams.
   3. Incremental `markdown_index.py` (`<vault>/.aim-md/index.db`) with UTF-8 BOM-tolerant YAML frontmatter parsing, line-preserving code-fence masking, Obsidian-style shortest-stem `[[wikilink]]` / backlink resolution, unlinked mentions, `#nested/tags`, headings, `- [ ]` tasks, and underscore-normalized stem + SQLite FTS5 BM25 ranking.

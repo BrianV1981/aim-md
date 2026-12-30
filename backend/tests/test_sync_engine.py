@@ -7,18 +7,18 @@ from pathlib import Path
 from typing import Any
 from fastapi.testclient import TestClient
 
-from app.crypto_aimenc1 import MAGIC
-from app.main import create_app
-from app.sigv4 import sign_s3_request
-from app.sync_engine import (
+from aim_md.crypto_aimenc1 import MAGIC
+from aim_md.main import create_app
+from aim_md.sigv4 import sign_s3_request
+from aim_md.sync_engine import (
     GitSyncTransport,
     InMemoryRemoteTransport,
     S3SyncTransport,
     SyncEngine,
     WebDavSyncTransport,
 )
-from app.vault_fs import VaultFS
-from app.markdown_index import MarkdownIndex
+from aim_md.vault_fs import VaultFS
+from aim_md.markdown_index import MarkdownIndex
 
 
 def test_aws_sigv4_canonical_headers_and_signature_determinism() -> None:

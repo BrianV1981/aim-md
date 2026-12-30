@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 import pytest
 
-from app.mcp_server import build_mcp_server
-from app.vault_fs import PathContainmentError, ReadOnlyVaultError
+from aim_md.mcp_server import build_mcp_server
+from aim_md.vault_fs import PathContainmentError, ReadOnlyVaultError
 
 
 @pytest.mark.asyncio

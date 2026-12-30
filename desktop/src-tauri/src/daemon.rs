@@ -66,7 +66,7 @@ pub fn choose_daemon_port(preferred: u16) -> u16 {
 pub fn locate_repo_root(start_dir: &Path) -> Option<PathBuf> {
     let mut current = Some(start_dir);
     while let Some(dir) = current {
-        if dir.join("backend").join("app").join("main.py").is_file() {
+        if dir.join("backend").join("aim_md").join("main.py").is_file() {
             return Some(dir.to_path_buf());
         }
         current = dir.parent();
@@ -135,7 +135,7 @@ impl ManagedDaemon {
             .env("PYTHONPATH", &backend_dir)
             .args([
                 "-m",
-                "app.cli",
+                "aim_md.cli",
                 "serve",
                 "--host",
                 "127.0.0.1",
@@ -201,6 +201,6 @@ mod tests {
     fn test_locate_repo_root_finds_workspace_backend() {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let found = locate_repo_root(&manifest_dir).expect("should locate repo root above desktop/src-tauri");
-        assert!(found.join("backend").join("app").join("main.py").is_file());
+        assert!(found.join("backend").join("aim_md").join("main.py").is_file());
     }
 }

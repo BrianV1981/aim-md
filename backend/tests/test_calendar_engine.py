@@ -6,9 +6,9 @@ from datetime import date, datetime
 from pathlib import Path
 import pytest
 
-from app.calendar_engine import CalendarEngine
-from app.markdown_index import MarkdownIndex
-from app.vault_fs import VaultFS
+from aim_md.calendar_engine import CalendarEngine
+from aim_md.markdown_index import MarkdownIndex
+from aim_md.vault_fs import VaultFS
 
 
 def test_template_expansion_and_daily_note_creation(tmp_path: Path) -> None:
