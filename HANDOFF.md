@@ -1,8 +1,8 @@
 # A.I.M. MD (`aim-md`) — Engineering Handoff
 
-> **Updated:** 2026-12-29T22:10:00-05:00
+> **Updated:** 2026-12-30T00:28:00-05:00
 > **Updated by:** Antigravity (`fbdd15ff-0bf3-49fc-9490-699e37f43ce9`)
-> **Priority Mission:** Execute **Audit Remediation Wave 2 (`[4/11]`–`[8/11]`: Issues `#8`, `#9`, `#10`, `#11`, `#12`)** via strict GitOps worktrees, then run mandatory **`/aim-handoff`**, followed by **Wave 3 (`[9/11]`–`[11/11]`: Issues `#13`, `#14`, `#15` + `aim-auditor` Pass 2 Delta Re-Audit)** before tagging `v0.4.0`
+> **Priority Mission:** Execute **Audit Remediation Wave 3 (`[9/11]`–`[11/11]`: Issues `#13`, `#14`, `#15`)** via strict GitOps worktrees, dispatch **`aim-auditor` Pass 2 Delta Re-Audit** over A-Mail to clear `v0.4.0` tag hold, and execute final **`/aim-handoff`**
 > **Operator:** Brian (`@BrianV1981`)
 
 ---
@@ -18,6 +18,7 @@
 | `fbdd15ff` | Shipped **Phase 4 (`v0.4.0`, Issue `#4`, `c416675`)** via GitOps worktree: `mcp_server.py` (`aim-md-mcp` FastMCP stdio JSON-RPC 2.0 server with 8 containment-guarded vault tools + `--read-only`), `ai_assistant.py` (`SecretBroker` for `AIM_VAULT_LEASE`/Keyring/Ollama with zero `.env` reads + RAG Q&A, note summary, task extraction, and orphan `[[wikilink]]` auto-linking), `publish_engine.py` (`$0` 6-theme static HTML site exporter + `aim-md publish`, `39/39` `pytest` tests), and frontend `AiAssistantTab.tsx` + `PublishModal.tsx` (`10/10` `vitest` tests + live browser QA) | ✅ RESOLVED |
 | `fbdd15ff` | Executed 4-slice isolated Elephant-Goldfish Model (`egm`) audit (`74` raw findings → `36` consolidated items) and validated via A-Mail with `aim-auditor` (`thr_4006f7c6d4ea`: `36/36` confirmed, `0` false positives, added `MD-037` public-repo hygiene = `37` findings `MD-001`–`MD-037`, Pass 1 Grade `D+`, holding `v0.4.0` tag, opened dependency-ordered GitHub Issues `#5`–`#15` `[1/11]`–`[11/11]`) | ✅ RESOLVED |
 | `fbdd15ff` | Shipped **Audit Remediation Wave 1 (`[1/11]`–`[3/11]`: Issues `#5`, `#6`, `#7` CLOSED on `origin/main`, `53/53` `pytest` + `10/10` `vitest` + `2/2` `cargo test` + multi-OS GitHub Actions CI green)**: `#5` (`7cc5e4b`, `26ebea0`: `backend/app/` → `backend/aim_md/`, `backend/README.md` PEP 517 wheel install, synced `requirements.txt`, `.venv` launchers, untracked local exoskeleton files, Ubuntu+Windows `.github/workflows/ci.yml`); `#6` (`6781782`: per-daemon Bearer auth across `/api/*` & `/ws/*` with loopback SPA bootstrap, strict loopback/Tauri CORS & `Origin` guards, fail-closed `AIM_MD_PEER_TOKEN`, `validate_outbound_http_url` SSRF + `allow_redirects=False`, `PublishEngine` output containment); `#7` (`67b6f56`: `VaultFS` `.md`/`.obsidian`/ADS/reserved-stem containment, thread + OS advisory file locks, read-only external cache relocation to `~/.aim/cache/aim-md/<sha256>`, non-mutating `--vault` resolution, global `--read-only` MCP/daemon enforcement, `DELETE` `If-Match` & Watchdog directory move/delete sync) | ✅ RESOLVED |
+| `fbdd15ff` | Shipped **Audit Remediation Wave 2 (`[4/11]`–`[8/11]`: Issues `#8`, `#9`, `#10`, `#11`, `#12` CLOSED on `origin/main`, `67/67` `pytest` + `13/13` `vitest` + `2/2` `cargo test` + multi-OS GitHub Actions CI green)**: `#8` (`be7b8a3`: per-target `repo_uuid` sync state stopping empty-remote local vault wipe, single-encoded S3 SigV4 `%20`/`%2B`, `AIMENC1` peer wire E2EE + tombstones + binary media/`.props` sync, fail-closed `git --encrypt`, SHA-256 blob integrity & `<=600k` PBKDF2 cap, `diff3` trailing-newline & CRLF preservation, `GitSyncTransport` read-only/UTF-8 `-z`); `#9` (`3648d4f`: single-flight per-note save queue with note/vault/side-channel dirty flush, cross-note delayed-PUT isolation, `ApiHttpError` `4xx`/`5xx` separation, continuous multi-paragraph offline IndexedDB updates preserving `baseEtag`/`baseContent`, `[activeVaultId]` WS backoff & CodeMirror cursor diff); `#10` (`9f4c911`: LanceDB deleted-note pruning & 32-chunk batched `OllamaEmbedder`, `QueryEngine` `HTTP 400`/bool/quote-safe DQL/`None`-last `SORT`, CommonMark fence rules across Indexer/Kanban/`toggle_task`, Kanban sub-bullet & CRLF preservation, portable `strftime`, URL-encoded 64 KB chunked `/media/raw` + `416`); `#11` (`5bfc6f7`: DOM-XSS-free `aim-publish.js` + strict CSP, `publish: true/false` opt-in & `.aim-publish-manifest.json` stale pruning, `/media/raw` SVG `sandbox` CSP + `nosniff`, Tauri v2 CSP, inline-code/URL-safe tokenization & `![[media]]` embed export); `#12` (`0542d88`: `SecretBroker` local Ollama vs `AIM_VAULT_LEASE` precedence, span-safe `suggest_wikilinks`/`apply_wikilinks`, token-scrubbed `fallback_reason`) | ✅ RESOLVED |
 
 ---
 
@@ -38,34 +39,26 @@
 
 ---
 
-## 2. YOUR MISSION: EGM + `aim-auditor` REMEDIATION QUEUE (`#8 → #15`)
+## 2. YOUR MISSION: EGM + `aim-auditor` REMEDIATION WAVE 3 (`#13 → #15` + PASS 2 RE-AUDIT)
 
-> **MANDATORY OPERATOR RULE:** Execute a full **`/aim-handoff`** (`memory-wiki/` delta + `.\aim.ps1 index` + surgical `0–9` `HANDOFF.md` update + `.\aim.ps1 agy-blackbox` + direct push to `origin/main`) **after EVERY remediation phase** (after Wave 2 `#8`–`#12`, and after Wave 3 `#13`–`#15` + Pass 2 `aim-auditor` re-audit). Hold the `v0.4.0` git tag until `aim-auditor` Pass 2 clears all `MD-001`–`MD-037` items.
+> **MANDATORY OPERATOR RULE:** Execute a full **`/aim-handoff`** (`memory-wiki/` delta + `.\aim.ps1 index` + surgical `0–9` `HANDOFF.md` update + `.\aim.ps1 agy-blackbox` + direct push to `origin/main`) **after EVERY remediation phase** (after completing Wave 3 `#13`–`#15` and `aim-auditor` Pass 2 Delta Re-Audit). Hold the `v0.4.0` git tag until `aim-auditor` Pass 2 clears all `MD-001`–`MD-037` items.
 
-### Execution Queue (Strict Dependency Order)
+### Execution Queue (Strict Dependency Order — Final 3 Issues `[9/11]`–`[11/11]`)
 
-#### 1️⃣ Wave 2 (`[4/11]`–`[8/11]`) — Sync/Crypto/`diff3`, Editor Offline Queue, Data Plane & AppSec (PRIORITY MISSION)
-1. **Issue `#8` (`[4/11]`, `.\aim.ps1 fix 8`) — Sync Safety, SigV4, Peer E2EE, Tombstones & `diff3` (`MD-001`, `MD-005`, `MD-009`, `MD-015`..`MD-019`, `MD-032`):**
-   - **Problem:** Switching sync target/bucket to an empty remote treats pre-synced local notes as "deleted remotely" and wipes local `.md` files (`MD-001`); `sigv4.py` double-encodes `%20` → `%2520` breaking S3/R2 paths with spaces (`MD-005`); `LanPeerSyncTransport` silently ignores `encrypt_aimenc1=True` (`MD-009`); tombstones, `diff3` missing-trailing-newline concatenation, attachment/media sync, and Git sync edge cases need hardening (`MD-015`..`MD-019`).
-   - **Key files:** `backend/aim_md/sync_engine.py`, `backend/aim_md/sigv4.py`, `backend/aim_md/merge_engine.py`, `backend/aim_md/crypto_aimenc1.py`, `backend/aim_md/main.py`.
-2. **Issue `#9` (`[5/11]`, `.\aim.ps1 fix 9`) — Editor Note-Switch Dirty Flush, Stale-Save Race & Continuous Offline Queue (`MD-003`, `MD-004`, `MD-025`):**
-   - **Problem:** Switching notes inside the autosave debounce window discards unsaved edits or lands an in-flight save response onto the newly opened note (`MD-003`); `offlineQueue.ts` only enqueues on failed network saves rather than persisting live keystrokes/drafts and can clobber side-channel Kanban/task mutations (`MD-004`, `MD-025`).
-   - **Key files:** `frontend/src/App.tsx`, `frontend/src/components/CodeMirrorEditor.tsx`, `frontend/src/utils/offlineQueue.ts`.
-3. **Issue `#10` (`[6/11]`, `.\aim.ps1 fix 10`) — LanceDB Ghost-Note Pruning, QueryEngine 400/Sort, Fence Nesting, Windows `strftime` & Chunked Media (`MD-013`, `MD-014`, `MD-029`, `MD-036`):**
-   - **Problem:** `SemanticSearchEngine` never prunes deleted notes from LanceDB (`MD-014`); malformed YAML/type comparisons in `QueryEngine` raise `500` instead of `400` and `DESC` sort places `None` first (`MD-029`); nested 3-backtick/tilde fences inside 4-backtick blocks prematurely exit `in_fence` in `KanbanEngine`/`MarkdownIndex` and Kanban splits indented sub-bullets/strips CRLF (`MD-013`); Windows `strftime` `%-d` format tokens and full-file memory reads on HTTP `206` media streaming need hardening (`MD-036`).
-   - **Key files:** `backend/aim_md/semantic_search.py`, `backend/aim_md/query_engine.py`, `backend/aim_md/kanban_engine.py`, `backend/aim_md/markdown_index.py`, `backend/aim_md/calendar_engine.py`, `backend/aim_md/media_bridge.py`.
-4. **Issue `#11` (`[7/11]`, `.\aim.ps1 fix 11`) — Static Publisher DOM XSS, `publish: true/false` Opt-In & SVG/CSP Hardening (`MD-006`, `MD-007`, `MD-022`, `MD-032`):**
-   - **Problem:** Exported static HTML search/backlink widgets use unescaped `innerHTML` (`MD-006`); `PublishEngine` exports notes with `publish: false` when no filter is set (`MD-007`); SVG media responses and static/Tauri CSP headers require sandboxing (`MD-022`).
-   - **Key files:** `backend/aim_md/publish_engine.py`, `backend/aim_md/media_bridge.py`, `desktop/src-tauri/tauri.conf.json`.
-5. **Issue `#12` (`[8/11]`, `.\aim.ps1 fix 12`) — `SecretBroker` Precedence & Span-Safe `apply_wikilinks` (`MD-020`, `MD-021`, `MD-036`):**
-   - **Problem:** `SecretBroker` routes local Ollama (`provider="ollama"`) through `AIM_VAULT_LEASE` when present in the shell environment (`MD-020`); `apply_wikilinks` can rewrite text inside YAML frontmatter, fenced code blocks, existing `[[wikilinks]]`, or Markdown URLs (`MD-021`).
-   - **Key files:** `backend/aim_md/ai_assistant.py`, `backend/tests/test_ai_and_publish.py`.
-6. **Mandatory Wave 2 Closeout:** Verify multi-OS GitHub Actions CI green on `origin/main` and execute **`/aim-handoff`**.
-
-#### 2️⃣ Wave 3 (`[9/11]`–`[11/11]`) — Service Worker/Fonts/PWA UX, Tauri v2 Sidecar & CLI/Docs + Pass 2 Re-Audit
-1. **Issue `#13` (`[9/11]`, `.\aim.ps1 fix 13`):** Fix `sw.js` HTTP `206` / `>=400` cache poisoning, self-host UI/mono fonts (`0` external Google Fonts CDN requests), and polish `MarkdownPreview`, `CodeMirrorEditor`, and `GraphView` (`MD-023`, `MD-024`, `MD-026`, `MD-033`, `MD-034`).
-2. **Issue `#14` (`[10/11]`, `.\aim.ps1 fix 14`):** Bundle Tauri v2 backend sidecar, keep WebView on `frontendDist` (passing daemon port/token via IPC instead of `window.location.replace`), add Windows Job-Object child teardown, and ship multi-OS bundle icons/configs (`MD-011`, `MD-030`).
-3. **Issue `#15` (`[11/11]`, `.\aim.ps1 fix 15`):** Ship `aim-md write` and `aim-md vaults remove` CLI commands, document all `14` `AIM_*` environment variables & wire specs in `README.md`, converge `memory-wiki/` & `HANDOFF.md`, dispatch `aim-auditor` over A-Mail for **Pass 2 Delta Re-Audit**, and run final **`/aim-handoff`** (`MD-027`, `MD-035`).
+#### 1️⃣ Wave 3 (`[9/11]`–`[11/11]`) — Service Worker/Fonts/PWA UX, Tauri v2 Sidecar & CLI/Docs + Pass 2 Re-Audit (PRIORITY MISSION)
+1. **Issue `#13` (`[9/11]`, `.\aim.ps1 fix 13`) — Service Worker HTTP `206`/Error Guard, Self-Hosted Fonts (`0` Google CDN) & Preview/CodeMirror/Graph Polish (`MD-023`, `MD-024`, `MD-026`, `MD-033`, `MD-034`):**
+   - **Problem:** `frontend/public/sw.js` caches HTTP `206 Partial Content` and `4xx`/`5xx` responses (throwing `TypeError` in `cache.put` on `206` audio range streams and poisoning offline cache); `frontend/index.html` loads Google Fonts CDN (`fonts.googleapis.com` / `fonts.gstatic.com`, violating zero-telemetry/air-gapped offline operation); `MarkdownPreview.tsx`, `CodeMirrorEditor.tsx`, and `GraphView.tsx` need UX/accessibility/HiDPI polish (`gh issue view 13` for exact checklist).
+   - **Key files:** `frontend/public/sw.js`, `frontend/index.html`, `frontend/src/styles.css`, `frontend/src/components/MarkdownPreview.tsx`, `frontend/src/components/CodeMirrorEditor.tsx`, `frontend/src/components/GraphView.tsx`.
+2. **Issue `#14` (`[10/11]`, `.\aim.ps1 fix 14`) — Tauri v2 Bundled Backend Sidecar, Embedded `frontendDist` Boot, Windows Job-Object Teardown & Multi-OS Bundle Config (`MD-011`, `MD-030`):**
+   - **Problem:** `desktop/src-tauri/` currently expects a dev checkout Python script and redirects the WebView away from `frontendDist` via `window.location.replace`, lacks Windows Job-Object child process tree cleanup on crash/exit, and needs complete multi-OS bundle/icon config (`gh issue view 14` for exact checklist).
+   - **Key files:** `desktop/src-tauri/src/daemon.rs`, `desktop/src-tauri/src/lib.rs`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `frontend/src/api/client.ts`.
+3. **Issue `#15` (`[11/11]`, `.\aim.ps1 fix 15`) — `aim-md write` & `aim-md vaults remove` CLI Parity, All `14` `AIM_*` Env & Wire-Spec Docs, & Wiki/Handoff Convergence (`MD-027`, `MD-035`):**
+   - **Problem:** `AGENTS.md` §1b.5 mandates full CLI parity for creating/appending notes and managing vaults (`aim-md write`, `aim-md vaults remove` missing in `cli.py`); `README.md` needs complete documentation of all `14` `AIM_*` environment variables, daemon Bearer auth, `publish: true` opt-in, and `AIMENC1` wire spec (`gh issue view 15` for exact checklist).
+   - **Key files:** `backend/aim_md/cli.py`, `README.md`, `backend/README.md`, `backend/tests/test_api_and_cli.py`.
+4. **Independent `aim-auditor` Pass 2 Delta Re-Audit & Final `/aim-handoff`:**
+   - Verify all 5 multi-OS GitHub Actions CI jobs pass on `origin/main` with `0` open issues (`#1`–`#15` all `CLOSED`).
+   - Dispatch `aim-auditor` via A-Mail (`--from aim-md --reply-to aim-md --operator-approved --wake`) requesting **Pass 2 Delta Re-Audit** of `AUDIT_AIM_MD.md` across `MD-001`–`MD-037` and clearance to cut the `v0.4.0` release tag.
+   - Execute the mandatory Wave 3 **`/aim-handoff`**.
 
 ---
 
@@ -102,8 +95,8 @@
 - **Constitution & CI Gate:** `.\AGENTS.md`, `.\.github\workflows\ci.yml`
 - **Local Gitignored J.O.S.H.U.A. Launcher:** `.\aim.ps1` / `.\aim.cmd` (local disk only — never `git add`)
 - **Backend Package (`aim_md`):** `.\backend\aim_md\` (`main.py`, `vault_fs.py`, `vault_registry.py`, `markdown_index.py`, `semantic_search.py`, `sync_engine.py`, `sigv4.py`, `merge_engine.py`, `crypto_aimenc1.py`, `query_engine.py`, `kanban_engine.py`, `media_bridge.py`, `publish_engine.py`, `ai_assistant.py`, `mcp_server.py`, `cli.py`)
-- **Backend Pytest Suite (`53` tests):** `.\backend\tests\`
-- **Frontend PWA (`10` Vitest suites):** `.\frontend\src\` (`App.tsx`, `api/client.ts`, `utils/offlineQueue.ts`, `components/`) & `.\frontend\public\sw.js`
+- **Backend Pytest Suite (`67` tests):** `.\backend\tests\`
+- **Frontend PWA (`13` Vitest tests across 2 suites):** `.\frontend\src\` (`App.tsx`, `api/client.ts`, `sync/offlineQueue.ts`, `components/`) & `.\frontend\public\sw.js`
 - **Tauri v2 Desktop Wrapper (`2` Cargo tests):** `.\desktop\src-tauri\` (`src/daemon.rs`, `src/lib.rs`, `tauri.conf.json`)
 - **Memory Wiki:** `.\memory-wiki\index.md`, `.\memory-wiki\log.md`, `.\memory-wiki\pages\architecture_and_master_plan.md`, `.\memory-wiki\pages\obsidian_plugin_demand_matrix.md`
 
@@ -111,20 +104,20 @@
 
 ## 7. THE FULL PICTURE / WHAT COMES AFTER
 - **Wave 1 (`#5`–`#7`):** ✅ COMPLETE (`3/11` issues closed; foundation, multi-OS CI, daemon auth/CORS/SSRF, and storage containment/locks/read-only cache hardened).
-- **Wave 2 (`#8`–`#12`):** ⏳ NEXT (`5/11` issues: Sync/SigV4/E2EE/`diff3` → Editor/OfflineQueue → LanceDB/Query/Kanban/Media → Static Publisher XSS/`publish: true`/CSP → AI `SecretBroker`/`apply_wikilinks`) → **Mandatory `/aim-handoff`**.
-- **Wave 3 (`#13`–`#15`):** ⏳ FINAL (`3/11` issues: Service Worker/Self-Hosted Fonts/PWA UX → Tauri v2 Bundled Sidecar/Job-Object/Icons → `aim-md write` CLI & `14` `AIM_*` Env Docs) → **Dispatch `aim-auditor` via A-Mail for Pass 2 Delta Re-Audit** → **Cut `v0.4.0` Release Tag** → **Final `/aim-handoff`**.
+- **Wave 2 (`#8`–`#12`):** ✅ COMPLETE (`5/11` issues closed; Sync/SigV4/E2EE/`diff3`, Editor/OfflineQueue, LanceDB/Query/Kanban/Media, Static Publisher XSS/`publish: true`/CSP, and AI `SecretBroker`/`apply_wikilinks` hardened).
+- **Wave 3 (`#13`–`#15`):** ⏳ NEXT & FINAL (`3/11` issues: Service Worker/Self-Hosted Fonts/PWA UX → Tauri v2 Bundled Sidecar/Job-Object/Icons → `aim-md write` CLI & `14` `AIM_*` Env Docs) → **Dispatch `aim-auditor` via A-Mail for Pass 2 Delta Re-Audit** → **Cut `v0.4.0` Release Tag** → **Final `/aim-handoff`**.
 
 ---
 
 ## 8. OPERATOR PREFERENCES
 - **Direct, concise, zero fluff.** Cap visible numbered lists at 5 items, link referenced files via clickable `file:///` links, and end every response with the mandatory plain-English `🔊` Spoken Summary block (`AGENTS.md` §1).
-- **Mandatory Per-Phase `/aim-handoff`:** Operator Brian explicitly directed: *"proceed, and after every phase, please perform a `/aim-handoff`"*. Run the complete `/aim-handoff` pipeline (auto-wiki delta + `.\aim.ps1 index` + surgical `0–9` `HANDOFF.md` edit + `.\aim.ps1 agy-blackbox` + direct push to `origin/main`) after Wave 2 and after Wave 3.
+- **Mandatory Per-Phase `/aim-handoff`:** Operator Brian explicitly directed: *"proceed, and after every phase, please perform a `/aim-handoff`"*. Run the complete `/aim-handoff` pipeline (auto-wiki delta + `.\aim.ps1 index` + surgical `0–9` `HANDOFF.md` edit + `.\aim.ps1 agy-blackbox` + direct push to `origin/main`) after Wave 3.
 - **YOLO Restraint Mandate:** Answer Inquiries and STOP; never mutate code unprompted.
 - **Strict GitOps Worktrees (`.\aim.ps1 fix <id>` → TDD → `..\..\aim.ps1 promote --yes` → delete `origin/archive-fix/*`)** with surgical `git add <file>` staging (`memory-wiki/` and `HANDOFF.md` commit directly to `main`).
 
 ---
 
 ## 9. IMMEDIATE NEXT STEPS
-1. Run `.\aim.ps1 doctor`, `git status -sb`, `aim-mail inbox aim-md --state active`, and `gh issue view 8`.
-2. Spawn `.\aim.ps1 fix 8` and begin **Wave 2 (`[4/11]`–`[8/11]`: Issues `#8`, `#9`, `#10`, `#11`, `#12`)**, starting with `sync_engine.py` empty-remote wipe protection, `sigv4.py` `%20` canonicalization, fail-closed peer `AIMENC1`, tombstones, and `diff3` trailing-newline hardening.
-3. Promote `#8` → `#9` → `#10` → `#11` → `#12` in order, verify all 5 GitHub Actions CI jobs pass on `origin/main`, and execute the mandatory Wave 2 **`/aim-handoff`**.
+1. Run `.\aim.ps1 doctor`, `git status -sb`, `aim-mail inbox aim-md --state active`, and `gh issue view 13` / `14` / `15`.
+2. Spawn `.\aim.ps1 fix 13` and execute **Wave 3 (`[9/11]`–`[11/11]`: Issues `#13`, `#14`, `#15`)** in order (`sw.js` `206`/error guard & self-hosted fonts → Tauri v2 sidecar/IPC/Windows Job Object/icons → `aim-md write` & `vaults remove` CLI + `14` `AIM_*` env docs).
+3. Verify all 5 GitHub Actions CI jobs pass on `origin/main`, dispatch `aim-auditor` via A-Mail for **Pass 2 Delta Re-Audit**, and execute the final Wave 3 **`/aim-handoff`**.
