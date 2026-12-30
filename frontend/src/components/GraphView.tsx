@@ -12,13 +12,17 @@ interface SimNode {
   degree: number;
 }
 
+const MAX_PAIR_BUDGET = 120_000;
+const MAX_NEIGHBOR_WINDOW = 64;
+
 export const GraphView: React.FC<{
   graph: GraphResponse | null;
   activeNotePath: string | null;
   localMode: boolean;
+  themeKey?: string;
   onToggleMode: (local: boolean) => void;
   onSelectNode: (path: string) => void;
-}> = ({ graph, activeNotePath, localMode, onToggleMode, onSelectNode }) => {
+}> = ({ graph, activeNotePath, localMode, themeKey, onToggleMode, onSelectNode }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -53,11 +57,18 @@ export const GraphView: React.FC<{
     });
 
     const byId = new Map(nodes.map((n) => [n.id, n]));
+    const useWindowedRepulsion = nodes.length > 250;
+    const pairsPerIter = useWindowedRepulsion
+      ? Math.max(1, nodes.length * MAX_NEIGHBOR_WINDOW)
+      : Math.max(1, (nodes.length * (nodes.length - 1)) / 2);
+    const iterations = Math.max(12, Math.min(72, Math.floor(MAX_PAIR_BUDGET / pairsPerIter)));
 
-    // Deterministic force relaxation (80 iterations)
-    for (let iter = 0; iter < 80; iter++) {
+    for (let iter = 0; iter < iterations; iter++) {
       for (let i = 0; i < nodes.length; i++) {
-        for (let j = i + 1; j < nodes.length; j++) {
+        const jLimit = useWindowedRepulsion
+          ? Math.min(nodes.length, i + 1 + MAX_NEIGHBOR_WINDOW)
+          : nodes.length;
+        for (let j = i + 1; j < jLimit; j++) {
           const a = nodes[i];
           const b = nodes[j];
           let dx = b.x - a.x;
@@ -182,7 +193,7 @@ export const GraphView: React.FC<{
     }
 
     ctx.restore();
-  }, [layout, activeNotePath, hoveredId, zoom]);
+  }, [layout, activeNotePath, hoveredId, zoom, themeKey]);
 
   const hitTestNode = (evt: React.MouseEvent<HTMLCanvasElement>): SimNode | null => {
     const canvas = canvasRef.current;
@@ -238,6 +249,7 @@ export const GraphView: React.FC<{
       <canvas
         ref={canvasRef}
         className="aim-graph-canvas"
+        data-testid="graph-canvas"
         style={{ width: "100%", height: "300px" }}
         onMouseMove={(e) => setHoveredId(hitTestNode(e)?.id ?? null)}
         onMouseLeave={() => setHoveredId(null)}

@@ -3,13 +3,20 @@ import { Bookmark, Camera, MapPin, Mic, ShieldCheck } from "lucide-react";
 import { aimApi, MediaInspectResponse } from "../api/client";
 
 const AUDIO_EXT_RE = /\.(m4a|ogg|opus|flac|mp3|wav|amr|aac|webm)$/i;
-const IMAGE_EXT_RE = /\.(jpg|jpeg|png|webp|gif|svg)$/i;
+const IMAGE_EXT_RE = /\.(jpg|jpeg|png|webp|gif|svg|bmp|avif|ico)$/i;
+const NON_NOTE_ASSET_EXT_RE =
+  /\.(m4a|ogg|opus|flac|mp3|wav|amr|aac|webm|jpg|jpeg|png|webp|gif|svg|bmp|avif|ico|mp4|mov|mkv|avi|pdf|zip|tar|gz|7z|csv|tsv|json|parquet|sqlite|db|woff|woff2|ttf|otf)$/i;
 
 export function isMediaEmbedTarget(target: string): "audio" | "image" | null {
-  const clean = target.trim();
+  const clean = target.trim().split("#")[0].split("|")[0].trim();
   if (AUDIO_EXT_RE.test(clean)) return "audio";
   if (IMAGE_EXT_RE.test(clean)) return "image";
   return null;
+}
+
+export function isNonNoteAssetTarget(target: string): boolean {
+  const clean = target.trim().split("#")[0].split("|")[0].trim();
+  return NON_NOTE_ASSET_EXT_RE.test(clean);
 }
 
 export const MediaEmbedCard: React.FC<{

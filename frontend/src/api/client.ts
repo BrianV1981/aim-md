@@ -355,9 +355,15 @@ export const aimApi = {
     }),
 
   activateVault: (vaultId: string) =>
-    requestJson<{ active_vault_id: string; vault: VaultInfo }>(`/api/vaults/${vaultId}/activate`, {
+    requestJson<{ active_vault_id: string; vault: VaultInfo }>(`/api/vaults/${encodeURIComponent(vaultId)}/activate`, {
       method: "POST",
     }),
+
+  removeVault: (vaultId: string) =>
+    requestJson<{ removed: string; active_vault_id: string | null }>(
+      `/api/vaults/${encodeURIComponent(vaultId)}`,
+      { method: "DELETE" }
+    ),
 
   getTree: (vaultId: string) =>
     requestJson<{ tree: TreeNode[]; files: string[] }>(`/api/vaults/${vaultId}/tree`),

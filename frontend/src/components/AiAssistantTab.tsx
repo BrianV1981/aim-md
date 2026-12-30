@@ -32,6 +32,7 @@ export const AiAssistantTab: React.FC<{
   const [showSettings, setShowSettings] = useState(false);
 
   const [busy, setBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
   const [summaryResult, setSummaryResult] = useState<{ mode: string; text: string } | null>(null);
   const [extractedTasks, setExtractedTasks] = useState<string[]>([]);
   const [suggestions, setSuggestions] = useState<WikilinkSuggestion[]>([]);
@@ -61,9 +62,12 @@ export const AiAssistantTab: React.FC<{
   const handleSummarize = async () => {
     if (!activeNotePath) return;
     setBusy(true);
+    setAiError(null);
     try {
       const res = await aimApi.aiSummarize(vaultId, activeNotePath);
       setSummaryResult({ mode: res.mode, text: res.summary });
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : "AI summarize failed");
     } finally {
       setBusy(false);
     }
@@ -72,9 +76,12 @@ export const AiAssistantTab: React.FC<{
   const handleExtractTasks = async () => {
     if (!activeNotePath) return;
     setBusy(true);
+    setAiError(null);
     try {
       const res = await aimApi.aiExtractTasks(vaultId, activeNotePath);
       setExtractedTasks(res.tasks);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : "AI task extraction failed");
     } finally {
       setBusy(false);
     }
@@ -83,9 +90,12 @@ export const AiAssistantTab: React.FC<{
   const handleScanLinks = async () => {
     if (!activeNotePath) return;
     setBusy(true);
+    setAiError(null);
     try {
       const res = await aimApi.aiSuggestLinks(vaultId, activeNotePath);
       setSuggestions(res.suggestions);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : "Auto-link scan failed");
     } finally {
       setBusy(false);
     }
@@ -94,6 +104,7 @@ export const AiAssistantTab: React.FC<{
   const handleApplyAllLinks = async () => {
     if (!activeNotePath || readOnly || suggestions.length === 0) return;
     setBusy(true);
+    setAiError(null);
     try {
       const flushedEtag = onFlushBeforeMutate ? await onFlushBeforeMutate() : null;
       await aimApi.aiApplyLinks(vaultId, {
@@ -103,6 +114,8 @@ export const AiAssistantTab: React.FC<{
       });
       setSuggestions([]);
       await onNoteMutated();
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : "Applying wikilinks failed");
     } finally {
       setBusy(false);
     }
@@ -112,9 +125,12 @@ export const AiAssistantTab: React.FC<{
     e.preventDefault();
     if (!question.trim()) return;
     setBusy(true);
+    setAiError(null);
     try {
       const res = await aimApi.aiAskVault(vaultId, question.trim());
       setQaResult(res);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : "Vault Q&A failed");
     } finally {
       setBusy(false);
     }
@@ -122,6 +138,7 @@ export const AiAssistantTab: React.FC<{
 
   return (
     <div className="aim-inspector-section-list" data-testid="ai-assistant-panel">
+      {aiError && <div className="aim-query-error">{aiError}</div>}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
         <span className="aim-provenance-pill" title="Zero plaintext .env credentials">
           <Shield size={11} />
@@ -178,10 +195,15 @@ export const AiAssistantTab: React.FC<{
             label="SAVE ENDPOINT"
             variant="primary"
             onClick={async () => {
-              const saved = await aimApi.saveAiConfig(vaultId, cfg);
-              setCfg(saved.config);
-              setAuthMode(saved.auth_mode);
-              setShowSettings(false);
+              try {
+                const saved = await aimApi.saveAiConfig(vaultId, cfg);
+                setCfg(saved.config);
+                setAuthMode(saved.auth_mode);
+                setAiError(null);
+                setShowSettings(false);
+              } catch (err) {
+                setAiError(err instanceof Error ? err.message : "Failed to save AI endpoint");
+              }
             }}
           />
         </div>

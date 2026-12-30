@@ -1,8 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 /**
  * Canonical A.I.M. Matrix Character Scramble engine ported verbatim from
  * aim-grammar/scramble.ts & aim-mobile-backup AimMatrixScramble.kt.
+ *
+ * Dispatch (`MatrixPulseDispatchContext`) is separated from tick subscription
+ * (`MatrixTickContext`) so pulsing a button never re-renders components that
+ * only dispatch pulses (e.g. the 3-pane App shell and CodeMirror host).
  */
 export const SCRAMBLE_CHARS = "01ABCDEF/>_#$%&*+=?AIM";
 export const TICK_MS = 22;
@@ -26,15 +30,14 @@ export function computeScrambleFrame(text: string, doneChars: number): string {
   return out;
 }
 
-interface MatrixScrambleContextValue {
+export interface MatrixScrambleContextValue {
   globalTick: number;
   pulseMatrix: () => void;
 }
 
-const MatrixScrambleContext = createContext<MatrixScrambleContextValue>({
-  globalTick: 0,
-  pulseMatrix: () => {},
-});
+const noopPulse = () => {};
+const MatrixPulseDispatchContext = createContext<() => void>(noopPulse);
+const MatrixTickContext = createContext<number>(0);
 
 export const MatrixScrambleProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [globalTick, setGlobalTick] = useState(0);
@@ -43,14 +46,24 @@ export const MatrixScrambleProvider: React.FC<{ children: React.ReactNode }> = (
   }, []);
 
   return React.createElement(
-    MatrixScrambleContext.Provider,
-    { value: { globalTick, pulseMatrix } },
-    children
+    MatrixPulseDispatchContext.Provider,
+    { value: pulseMatrix },
+    React.createElement(MatrixTickContext.Provider, { value: globalTick }, children)
   );
 };
 
+export function useMatrixPulseDispatch(): () => void {
+  return useContext(MatrixPulseDispatchContext);
+}
+
+export function useMatrixGlobalTick(): number {
+  return useContext(MatrixTickContext);
+}
+
 export function useMatrixPulse(): MatrixScrambleContextValue {
-  return useContext(MatrixScrambleContext);
+  const globalTick = useContext(MatrixTickContext);
+  const pulseMatrix = useContext(MatrixPulseDispatchContext);
+  return useMemo(() => ({ globalTick, pulseMatrix }), [globalTick, pulseMatrix]);
 }
 
 export function useScrambleText(

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { Annotation, Compartment, EditorState, RangeSetBuilder } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, RangeSetBuilder, Text } from "@codemirror/state";
 import {
   Decoration,
   DecorationSet,
@@ -18,6 +18,76 @@ import { searchKeymap } from "@codemirror/search";
 import { tags as lezerTags } from "@lezer/highlight";
 
 const ExternalSyncAnnotation = Annotation.define<boolean>();
+
+const enum LineKind {
+  Normal = 0,
+  FrontmatterDelim = 1,
+  FrontmatterBody = 2,
+  CodeFenceDelim = 3,
+  CodeFenceBody = 4,
+}
+
+const FM_OPEN_RE = /^\ufeff?---[ \t]*$/;
+const FM_CLOSE_RE = /^(?:---|\.\.\.)[ \t]*$/;
+const FENCE_OPEN_RE = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/;
+const FENCE_CLOSE_RE = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/;
+
+/**
+ * Computes lightweight line-level block state (YAML frontmatter + CommonMark
+ * fenced code blocks matching fence character and minimum length) once per
+ * document edit so viewport scrolling and cursor moves are O(visible lines).
+ */
+export function computeDocumentLineKinds(doc: Text): Uint8Array {
+  const totalLines = doc.lines;
+  const kinds = new Uint8Array(totalLines + 1);
+  if (totalLines === 0) return kinds;
+
+  let startLine = 1;
+  if (FM_OPEN_RE.test(doc.line(1).text)) {
+    const maxFmScan = Math.min(totalLines, 250);
+    let closeLine = -1;
+    for (let ln = 2; ln <= maxFmScan; ln++) {
+      if (FM_CLOSE_RE.test(doc.line(ln).text)) {
+        closeLine = ln;
+        break;
+      }
+    }
+    if (closeLine > 1) {
+      kinds[1] = LineKind.FrontmatterDelim;
+      for (let ln = 2; ln < closeLine; ln++) {
+        kinds[ln] = LineKind.FrontmatterBody;
+      }
+      kinds[closeLine] = LineKind.FrontmatterDelim;
+      startLine = closeLine + 1;
+    }
+  }
+
+  let openFenceChar = "";
+  let openFenceLen = 0;
+
+  for (let ln = startLine; ln <= totalLines; ln++) {
+    const text = doc.line(ln).text;
+    if (!openFenceChar) {
+      const m = FENCE_OPEN_RE.exec(text);
+      if (m && !(m[1][0] === "`" && m[2].includes("`"))) {
+        openFenceChar = m[1][0];
+        openFenceLen = m[1].length;
+        kinds[ln] = LineKind.CodeFenceDelim;
+      }
+    } else {
+      const closeMatch = FENCE_CLOSE_RE.exec(text);
+      if (closeMatch && closeMatch[1][0] === openFenceChar && closeMatch[1].length >= openFenceLen) {
+        kinds[ln] = LineKind.CodeFenceDelim;
+        openFenceChar = "";
+        openFenceLen = 0;
+      } else {
+        kinds[ln] = LineKind.CodeFenceBody;
+      }
+    }
+  }
+
+  return kinds;
+}
 
 class TaskCheckboxWidget extends WidgetType {
   readonly checked: boolean;
@@ -69,100 +139,120 @@ const TASK_LINE_RE = /^(\s*[-*+]\s+)(\[[ xX/\-]\])(\s+)/;
 const WIKILINK_INLINE_RE = /(!?)\[\[([^\]|#\n]+)(?:#([^\]|\n]+))?(?:\|([^\]\n]+))?\]\]/g;
 const TAG_INLINE_RE = /(?:^|[\s(\[{])(#[A-Za-z][A-Za-z0-9_/\-]*)/g;
 
-function buildLiveDecorations(view: EditorView): DecorationSet {
+function buildLiveDecorations(view: EditorView, lineKinds: Uint8Array): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
   const doc = view.state.doc;
+  if (doc.lines === 0) return builder.finish();
+
   const sel = view.state.selection.main;
   const activeStartLine = doc.lineAt(sel.from).number;
   const activeEndLine = doc.lineAt(sel.to).number;
 
-  let inFence = false;
+  const ranges =
+    view.visibleRanges.length > 0 ? view.visibleRanges : [{ from: 0, to: doc.length }];
+  let lastProcessedLine = 0;
 
-  for (let lineNo = 1; lineNo <= doc.lines; lineNo++) {
-    const line = doc.line(lineNo);
-    const text = line.text;
-    const trimmed = text.trimStart();
+  for (const range of ranges) {
+    const firstLine = Math.max(lastProcessedLine + 1, doc.lineAt(range.from).number);
+    const endLine = doc.lineAt(range.to).number;
 
-    if (/^(`{3,}|~{3,})/.test(trimmed)) {
-      inFence = !inFence;
-      builder.add(line.from, line.from, Decoration.line({ class: "cm-aim-codefence-line" }));
-      continue;
-    }
-    if (inFence) {
-      builder.add(line.from, line.from, Decoration.line({ class: "cm-aim-codeblock-line" }));
-      continue;
-    }
+    for (let lineNo = firstLine; lineNo <= endLine; lineNo++) {
+      lastProcessedLine = lineNo;
+      const line = doc.line(lineNo);
+      const kind = lineKinds[lineNo] ?? LineKind.Normal;
 
-    const cursorOnLine = lineNo >= activeStartLine && lineNo <= activeEndLine;
+      if (kind === LineKind.FrontmatterDelim) {
+        builder.add(line.from, line.from, Decoration.line({ class: "cm-aim-frontmatter-delim" }));
+        continue;
+      }
+      if (kind === LineKind.FrontmatterBody) {
+        builder.add(line.from, line.from, Decoration.line({ class: "cm-aim-frontmatter-line" }));
+        continue;
+      }
+      if (kind === LineKind.CodeFenceDelim) {
+        builder.add(line.from, line.from, Decoration.line({ class: "cm-aim-codefence-line" }));
+        continue;
+      }
+      if (kind === LineKind.CodeFenceBody) {
+        builder.add(line.from, line.from, Decoration.line({ class: "cm-aim-codeblock-line" }));
+        continue;
+      }
 
-    const hMatch = HEADING_LINE_RE.exec(text);
-    if (hMatch) {
-      const level = Math.min(6, hMatch[1].length);
-      builder.add(line.from, line.from, Decoration.line({ class: `cm-aim-h${level}` }));
-    } else if (CALLOUT_LINE_RE.test(text)) {
-      const kind = (CALLOUT_LINE_RE.exec(text)?.[1] || "note").toLowerCase();
-      builder.add(
-        line.from,
-        line.from,
-        Decoration.line({ class: `cm-aim-callout cm-aim-callout-${kind}` })
-      );
-    } else if (QUOTE_LINE_RE.test(text)) {
-      builder.add(line.from, line.from, Decoration.line({ class: "cm-aim-blockquote" }));
-    }
+      const text = line.text;
+      const cursorOnLine = lineNo >= activeStartLine && lineNo <= activeEndLine;
 
-    // Collect inline decorations in strictly ascending offset order
-    const inlineDecos: Array<{ from: number; to: number; deco: Decoration }> = [];
+      const hMatch = HEADING_LINE_RE.exec(text);
+      if (hMatch) {
+        const level = Math.min(6, hMatch[1].length);
+        builder.add(line.from, line.from, Decoration.line({ class: `cm-aim-h${level}` }));
+      } else if (CALLOUT_LINE_RE.test(text)) {
+        const calloutKind = (CALLOUT_LINE_RE.exec(text)?.[1] || "note").toLowerCase();
+        builder.add(
+          line.from,
+          line.from,
+          Decoration.line({ class: `cm-aim-callout cm-aim-callout-${calloutKind}` })
+        );
+      } else if (QUOTE_LINE_RE.test(text)) {
+        builder.add(line.from, line.from, Decoration.line({ class: "cm-aim-blockquote" }));
+      }
 
-    const taskMatch = TASK_LINE_RE.exec(text);
-    if (taskMatch && !cursorOnLine) {
-      const bracketStart = line.from + taskMatch[1].length;
-      const bracketEnd = bracketStart + taskMatch[2].length;
-      const checked = taskMatch[2].toLowerCase() === "[x]";
-      inlineDecos.push({
-        from: bracketStart,
-        to: bracketEnd,
-        deco: Decoration.replace({
-          widget: new TaskCheckboxWidget(checked, bracketStart, bracketEnd),
-        }),
-      });
-    }
+      // Collect inline decorations in strictly ascending offset order
+      const inlineDecos: Array<{ from: number; to: number; deco: Decoration }> = [];
 
-    WIKILINK_INLINE_RE.lastIndex = 0;
-    let wl: RegExpExecArray | null;
-    while ((wl = WIKILINK_INLINE_RE.exec(text)) !== null) {
-      const start = line.from + wl.index;
-      const end = start + wl[0].length;
-      const target = wl[2].trim();
-      inlineDecos.push({
-        from: start,
-        to: end,
-        deco: Decoration.mark({
-          class: "cm-aim-wikilink",
-          attributes: { "data-wikilink": target, title: `Open [[${target}]] (Click)` },
-        }),
-      });
-    }
+      const taskMatch = TASK_LINE_RE.exec(text);
+      if (taskMatch && !cursorOnLine) {
+        const bracketStart = line.from + taskMatch[1].length;
+        const bracketEnd = bracketStart + taskMatch[2].length;
+        const checked = taskMatch[2].toLowerCase() === "[x]";
+        inlineDecos.push({
+          from: bracketStart,
+          to: bracketEnd,
+          deco: Decoration.replace({
+            widget: new TaskCheckboxWidget(checked, bracketStart, bracketEnd),
+          }),
+        });
+      }
 
-    TAG_INLINE_RE.lastIndex = 0;
-    let tm: RegExpExecArray | null;
-    while ((tm = TAG_INLINE_RE.exec(text)) !== null) {
-      const tagStr = tm[1];
-      const tagOffsetInMatch = tm[0].lastIndexOf(tagStr);
-      const start = line.from + tm.index + tagOffsetInMatch;
-      const end = start + tagStr.length;
-      const overlapsLink = inlineDecos.some((d) => !(end <= d.from || start >= d.to));
-      if (!overlapsLink) {
+      WIKILINK_INLINE_RE.lastIndex = 0;
+      let wl: RegExpExecArray | null;
+      while ((wl = WIKILINK_INLINE_RE.exec(text)) !== null) {
+        const start = line.from + wl.index;
+        const end = start + wl[0].length;
+        const target = wl[2].trim();
         inlineDecos.push({
           from: start,
           to: end,
-          deco: Decoration.mark({ class: "cm-aim-tag" }),
+          deco: Decoration.mark({
+            class: "cm-aim-wikilink",
+            attributes: {
+              "data-wikilink": target,
+              title: `Open [[${target}]] (Ctrl/Cmd+Click or Double-Click; Tap on Touch/Read-Only)`,
+            },
+          }),
         });
       }
-    }
 
-    inlineDecos.sort((a, b) => a.from - b.from || a.to - b.to);
-    for (const item of inlineDecos) {
-      builder.add(item.from, item.to, item.deco);
+      TAG_INLINE_RE.lastIndex = 0;
+      let tm: RegExpExecArray | null;
+      while ((tm = TAG_INLINE_RE.exec(text)) !== null) {
+        const tagStr = tm[1];
+        const tagOffsetInMatch = tm[0].lastIndexOf(tagStr);
+        const start = line.from + tm.index + tagOffsetInMatch;
+        const end = start + tagStr.length;
+        const overlapsLink = inlineDecos.some((d) => !(end <= d.from || start >= d.to));
+        if (!overlapsLink) {
+          inlineDecos.push({
+            from: start,
+            to: end,
+            deco: Decoration.mark({ class: "cm-aim-tag" }),
+          });
+        }
+      }
+
+      inlineDecos.sort((a, b) => a.from - b.from || a.to - b.to);
+      for (const item of inlineDecos) {
+        builder.add(item.from, item.to, item.deco);
+      }
     }
   }
 
@@ -172,12 +262,17 @@ function buildLiveDecorations(view: EditorView): DecorationSet {
 const livePreviewPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    lineKinds: Uint8Array;
     constructor(view: EditorView) {
-      this.decorations = buildLiveDecorations(view);
+      this.lineKinds = computeDocumentLineKinds(view.state.doc);
+      this.decorations = buildLiveDecorations(view, this.lineKinds);
     }
     update(update: ViewUpdate) {
+      if (update.docChanged) {
+        this.lineKinds = computeDocumentLineKinds(update.view.state.doc);
+      }
       if (update.docChanged || update.selectionSet || update.viewportChanged) {
-        this.decorations = buildLiveDecorations(update.view);
+        this.decorations = buildLiveDecorations(update.view, this.lineKinds);
       }
     }
   },
@@ -284,17 +379,21 @@ export const CodeMirrorEditor: React.FC<{
           ...searchKeymap,
         ]),
         EditorView.domEventHandlers({
-          click: (event) => {
+          click: (event, view) => {
             const targetEl = (event.target as HTMLElement | null)?.closest?.("[data-wikilink]");
             if (targetEl) {
               const linkTarget = targetEl.getAttribute("data-wikilink");
-              if (linkTarget && (event.ctrlKey || event.metaKey || event.altKey || event.detail === 1)) {
-                // Single click navigates when holding modifier or clicking non-editing pill
-                if (event.ctrlKey || event.metaKey) {
-                  event.preventDefault();
-                  callbacksRef.current.onOpenWikilink(linkTarget);
-                  return true;
-                }
+              const isCoarsePointer =
+                typeof window !== "undefined" &&
+                (window.matchMedia?.("(pointer: coarse)")?.matches === true ||
+                  (event as unknown as PointerEvent).pointerType === "touch");
+              if (
+                linkTarget &&
+                (event.ctrlKey || event.metaKey || view.state.readOnly || isCoarsePointer)
+              ) {
+                event.preventDefault();
+                callbacksRef.current.onOpenWikilink(linkTarget);
+                return true;
               }
             }
             return false;

@@ -1,7 +1,7 @@
 import React from "react";
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight } from "lucide-react";
 import { CalendarMonthResponse } from "../api/client";
-import { useMatrixPulse } from "../theme/scramble";
+import { useMatrixPulseDispatch } from "../theme/scramble";
 
 const MONTH_NAMES = [
   "January",
@@ -28,7 +28,7 @@ export const CalendarWidget: React.FC<{
   onChangeMonth: (year: number, month: number) => void;
   onSelectDate: (dateIso: string) => void;
 }> = ({ year, month, monthData, activeNotePath, onChangeMonth, onSelectDate }) => {
-  const { pulseMatrix } = useMatrixPulse();
+  const pulseMatrix = useMatrixPulseDispatch();
   const now = new Date();
   const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
     now.getDate()
@@ -96,8 +96,14 @@ export const CalendarWidget: React.FC<{
           const iso = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
           const info = monthData?.days?.[iso];
           const isToday = iso === todayIso;
+          const dailyFolder = (monthData?.daily_folder ?? "").replace(/^\/+|\/+$/g, "");
+          const expectedDailyPath =
+            dailyFolder && dailyFolder !== "." ? `${dailyFolder}/${iso}.md` : `${iso}.md`;
           const isSelected = Boolean(
-            activeNotePath && (activeNotePath.endsWith(`${iso}.md`) || info?.path === activeNotePath)
+            activeNotePath &&
+              (info?.path === activeNotePath ||
+                activeNotePath === expectedDailyPath ||
+                (!monthData && activeNotePath === `${iso}.md`))
           );
 
           return (

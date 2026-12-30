@@ -1,7 +1,13 @@
 import React, { useState } from "react";
 import { Coffee, ExternalLink, Github } from "lucide-react";
 import { AIM_THEME_LIST, AimThemeKey } from "../theme/themes";
-import { BUTTON_STEP, DEFAULT_STEP, useMatrixPulse, useScrambleText } from "../theme/scramble";
+import {
+  BUTTON_STEP,
+  DEFAULT_STEP,
+  useMatrixGlobalTick,
+  useMatrixPulseDispatch,
+  useScrambleText,
+} from "../theme/scramble";
 
 export const ScrambleText: React.FC<{
   text: string;
@@ -36,6 +42,24 @@ export const ScrambleText: React.FC<{
   );
 };
 
+export const GlobalScrambleText: React.FC<{
+  text: string;
+  scrambleOnMount?: boolean;
+  stepIncrement?: number;
+  className?: string;
+}> = ({ text, scrambleOnMount = false, stepIncrement = DEFAULT_STEP, className }) => {
+  const globalTick = useMatrixGlobalTick();
+  return (
+    <ScrambleText
+      text={text}
+      triggerKey={globalTick}
+      scrambleOnMount={scrambleOnMount}
+      stepIncrement={stepIncrement}
+      className={className}
+    />
+  );
+};
+
 export const MatrixButton: React.FC<{
   label: string;
   onClick: () => void;
@@ -45,6 +69,7 @@ export const MatrixButton: React.FC<{
   title?: string;
   className?: string;
   type?: "button" | "submit";
+  "data-testid"?: string;
 }> = ({
   label,
   onClick,
@@ -54,8 +79,9 @@ export const MatrixButton: React.FC<{
   title,
   className = "",
   type = "button",
+  "data-testid": dataTestId,
 }) => {
-  const { pulseMatrix } = useMatrixPulse();
+  const pulseMatrix = useMatrixPulseDispatch();
   const [nonce, setNonce] = useState(0);
   const rendered = useScrambleText(label, nonce, {
     scrambleOnMount: false,
@@ -67,6 +93,7 @@ export const MatrixButton: React.FC<{
       type={type}
       disabled={disabled}
       title={title}
+      data-testid={dataTestId}
       className={`aim-btn aim-btn-${variant} ${className}`}
       onClick={() => {
         setNonce((n) => n + 1);
@@ -86,7 +113,7 @@ export const MatrixChip: React.FC<{
   onClick: () => void;
   title?: string;
 }> = ({ label, selected = false, onClick, title }) => {
-  const { pulseMatrix } = useMatrixPulse();
+  const pulseMatrix = useMatrixPulseDispatch();
   const [nonce, setNonce] = useState(0);
   const rendered = useScrambleText(label, nonce, {
     scrambleOnMount: false,
@@ -110,7 +137,7 @@ export const MatrixChip: React.FC<{
 };
 
 export const SovereignHeroCard: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
-  const { globalTick } = useMatrixPulse();
+  const globalTick = useMatrixGlobalTick();
   return (
     <div className={`aim-hero-card ${compact ? "aim-hero-compact" : ""}`}>
       <div className="aim-mono-pill">
@@ -138,7 +165,7 @@ export const ThemeSwatchGrid: React.FC<{
   activeTheme: AimThemeKey;
   onSelectTheme: (key: AimThemeKey) => void;
 }> = ({ activeTheme, onSelectTheme }) => {
-  const { pulseMatrix } = useMatrixPulse();
+  const pulseMatrix = useMatrixPulseDispatch();
   return (
     <div className="aim-swatch-grid" role="radiogroup" aria-label="A.I.M. UI Themes">
       {AIM_THEME_LIST.map((t) => {
@@ -171,7 +198,7 @@ export const ThemeSwatchGrid: React.FC<{
 };
 
 export const CoffeeSupportCard: React.FC = () => {
-  const { pulseMatrix } = useMatrixPulse();
+  const pulseMatrix = useMatrixPulseDispatch();
   return (
     <div className="aim-coffee-card">
       <div className="aim-coffee-header">A.I.M. MD v0.4.0 · SOVEREIGN ECOSYSTEM</div>

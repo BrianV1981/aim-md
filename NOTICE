@@ -8,3 +8,7 @@ Trademarks: "A.I.M.", "A.I.M. MD", "A.I.M. Ecosystem", and associated brand
 icons/artwork are not licensed under the Apache License, Version 2.0 (see
 Section 6 of the LICENSE file). Derivative works must use distinct branding
 and clearly document modified files per Section 4(b).
+
+Third-Party Self-Hosted Font Assets (frontend/public/fonts/):
+- Inter Variable: Copyright 2020 The Inter Project Authors (SIL Open Font License 1.1)
+- JetBrains Mono Variable: Copyright 2020 The JetBrains Mono Project Authors (SIL Open Font License 1.1)

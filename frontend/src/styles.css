@@ -1,3 +1,19 @@
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("/fonts/inter-latin-wght-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+}
+
 :root {
   --aim-canvas: #050505;
   --aim-panel: #080b0a;
@@ -196,6 +212,17 @@ body,
 
 .aim-btn-outline:hover {
   border-color: var(--aim-accent);
+}
+
+.aim-btn-amber {
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--aim-warning);
+  border: 1px solid var(--aim-warning);
+}
+
+.aim-btn-amber:hover {
+  background: var(--aim-warning);
+  color: #09090b;
 }
 
 .aim-btn-ghost {
@@ -711,6 +738,22 @@ body,
   background: var(--aim-console);
   font-family: var(--font-mono);
   font-size: 0.9em;
+}
+
+.cm-aim-frontmatter-delim,
+.cm-aim-frontmatter-line,
+.cm-aim-frontmatter-delim *,
+.cm-aim-frontmatter-line * {
+  background: var(--aim-console);
+  font-family: var(--font-mono) !important;
+  font-size: 12.5px !important;
+  font-weight: 400 !important;
+  line-height: 1.55 !important;
+  color: var(--aim-text-muted) !important;
+}
+
+.cm-aim-frontmatter-delim {
+  color: var(--aim-accent-secondary) !important;
 }
 
 .cm-aim-task-checkbox {
@@ -1837,4 +1880,43 @@ body,
   font-size: 12px;
   line-height: 1.5;
   color: var(--aim-text-secondary);
+}
+
+.aim-note-embed-card {
+  background: var(--aim-card);
+  border: 1px solid var(--aim-border-strong);
+  border-left: 3px solid var(--aim-accent-secondary);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin: 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.aim-note-embed-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aim-note-embed-excerpt {
+  font-size: 13px;
+  color: var(--aim-text-secondary);
+  white-space: pre-wrap;
+  margin: 0;
+}
+
+.aim-action-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  background: rgba(239, 68, 68, 0.14);
+  border-bottom: 1px solid var(--aim-error);
+  color: var(--aim-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
 }

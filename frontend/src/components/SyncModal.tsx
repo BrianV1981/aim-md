@@ -37,8 +37,25 @@ export const SyncModal: React.FC<{
   const [receipt, setReceipt] = useState<SyncRunResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const clearEphemeralSecrets = () => {
+    setPassphrase("");
+    setAuthToken("");
+    setPassword("");
+    setAccessKeyId("");
+    setSecretAccessKey("");
+  };
+
+  const handleClose = () => {
+    clearEphemeralSecrets();
+    onClose();
+  };
+
   useEffect(() => {
-    if (!open || !vaultId) return;
+    if (!open) {
+      clearEphemeralSecrets();
+      return;
+    }
+    if (!vaultId) return;
     setError(null);
     setReceipt(null);
     aimApi
@@ -48,6 +65,9 @@ export const SyncModal: React.FC<{
         setCfg({ ...DEFAULT_CFG, ...res.target_config });
       })
       .catch(() => {});
+    return () => {
+      clearEphemeralSecrets();
+    };
   }, [open, vaultId]);
 
   if (!open || !vaultId) return null;
@@ -94,7 +114,7 @@ export const SyncModal: React.FC<{
   };
 
   return (
-    <div className="aim-modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="aim-modal-backdrop" onClick={handleClose} role="dialog" aria-modal="true">
       <div
         className="aim-dialog-card"
         style={{ width: "min(700px, 94vw)" }}
@@ -114,7 +134,7 @@ export const SyncModal: React.FC<{
             <Cloud size={14} />
             <span>ZERO-PAYWALL MULTI-DEVICE SYNC ($0 FOREVER)</span>
           </span>
-          <MatrixButton label="DONE" variant="primary" onClick={onClose} />
+          <MatrixButton label="DONE" variant="primary" onClick={handleClose} />
         </div>
 
         <div className="aim-dialog-body">

@@ -1,21 +1,65 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { CheckSquare, Filter } from "lucide-react";
-import { TaskItem } from "../api/client";
+import { aimApi, TaskItem } from "../api/client";
 import { MatrixButton, MatrixChip } from "./MatrixControls";
+
+const INLINE_TAG_RE = /(?:^|[\s(\[{])#([A-Za-z][A-Za-z0-9_/\-]*)/g;
+
+export function taskMatchesTagFilter(text: string, rawFilter: string): boolean {
+  const target = rawFilter.trim().replace(/^#+/, "").toLowerCase();
+  if (!target) return true;
+  INLINE_TAG_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = INLINE_TAG_RE.exec(text)) !== null) {
+    const found = m[1].toLowerCase();
+    if (found === target || found.startsWith(`${target}/`)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export const TasksModal: React.FC<{
   open: boolean;
+  vaultId?: string | null;
   tasks: TaskItem[];
   tags: Array<{ tag: string; count: number }>;
   readOnly: boolean;
   onClose: () => void;
   onToggleTask: (path: string, lineNumber: number) => void;
   onOpenNote: (path: string) => void;
-}> = ({ open, tasks, tags, readOnly, onClose, onToggleTask, onOpenNote }) => {
+}> = ({ open, vaultId = null, tasks, tags, readOnly, onClose, onToggleTask, onOpenNote }) => {
   const [statusFilter, setStatusFilter] = useState<"open" | "done" | "all">("open");
   const [tagFilter, setTagFilter] = useState<string>("");
   const [folderFilter, setFolderFilter] = useState<string>("");
   const [textQuery, setTextQuery] = useState<string>("");
+  const [serverFilteredTasks, setServerFilteredTasks] = useState<TaskItem[] | null>(null);
+
+  useEffect(() => {
+    if (!open || !vaultId || (!tagFilter && !folderFilter)) {
+      setServerFilteredTasks(null);
+      return;
+    }
+    let cancelled = false;
+    aimApi
+      .getTasksFiltered(vaultId, {
+        tag: tagFilter || null,
+        folder: folderFilter || null,
+      })
+      .then((res) => {
+        if (!cancelled) {
+          setServerFilteredTasks(res.tasks);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setServerFilteredTasks(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, vaultId, tagFilter, folderFilter, tasks]);
 
   const folders = useMemo(() => {
     const set = new Set<string>();
@@ -28,11 +72,16 @@ export const TasksModal: React.FC<{
   }, [tasks]);
 
   const filtered = useMemo(() => {
-    return tasks.filter((t) => {
+    const sourceList = serverFilteredTasks ?? tasks;
+    const usingServerTagFilter = serverFilteredTasks !== null;
+
+    return sourceList.filter((t) => {
       if (statusFilter === "open" && t.checked) return false;
       if (statusFilter === "done" && !t.checked) return false;
-      if (folderFilter && !(t.path || "").startsWith(`${folderFilter}/`)) return false;
-      if (tagFilter && !t.text.toLowerCase().includes(`#${tagFilter.toLowerCase()}`)) return false;
+      if (!usingServerTagFilter) {
+        if (folderFilter && !(t.path || "").startsWith(`${folderFilter}/`)) return false;
+        if (tagFilter && !taskMatchesTagFilter(t.text, tagFilter)) return false;
+      }
       if (
         textQuery.trim() &&
         !t.text.toLowerCase().includes(textQuery.trim().toLowerCase()) &&
@@ -42,7 +91,7 @@ export const TasksModal: React.FC<{
       }
       return true;
     });
-  }, [tasks, statusFilter, folderFilter, tagFilter, textQuery]);
+  }, [tasks, serverFilteredTasks, statusFilter, folderFilter, tagFilter, textQuery]);
 
   if (!open) return null;
 
@@ -106,7 +155,7 @@ export const TasksModal: React.FC<{
                 value={tagFilter}
                 onChange={(e) => setTagFilter(e.target.value)}
               >
-                <option value="">All Inline #tags</option>
+                <option value="">All Vault #tags</option>
                 {tags.map((tg) => (
                   <option key={tg.tag} value={tg.tag}>
                     #{tg.tag}

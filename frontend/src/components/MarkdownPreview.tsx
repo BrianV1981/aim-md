@@ -1,13 +1,97 @@
-import React from "react";
-import { isMediaEmbedTarget, MediaEmbedCard, MmsPhotoStrip } from "./MediaEmbedCard";
+import React, { useEffect, useState } from "react";
+import { aimApi } from "../api/client";
+import {
+  isMediaEmbedTarget,
+  isNonNoteAssetTarget,
+  MediaEmbedCard,
+  MmsPhotoStrip,
+} from "./MediaEmbedCard";
 import { QueryBlockCard } from "./QueryBlockCard";
 
-function renderInlineTokens(
-  text: string,
-  onOpenWikilink: (target: string) => void,
-  vaultId?: string | null,
-  notePath?: string
-): React.ReactNode[] {
+const NoteTransclusionCard: React.FC<{
+  vaultId?: string | null;
+  target: string;
+  heading?: string;
+  alias?: string;
+  onOpenWikilink: (target: string) => void;
+  onOpenNote?: (path: string) => void;
+}> = ({ vaultId, target, heading, alias, onOpenWikilink, onOpenNote }) => {
+  const [resolved, setResolved] = useState<{
+    path: string;
+    title: string;
+    excerpt: string;
+  } | null>(null);
+  const [missing, setMissing] = useState(false);
+
+  useEffect(() => {
+    if (!vaultId) return;
+    let cancelled = false;
+    const candidate = /\.(md|markdown)$/i.test(target) ? target : `${target}.md`;
+    aimApi
+      .readNote(vaultId, candidate)
+      .then((note) => {
+        if (cancelled) return;
+        const stripped = note.content
+          .replace(/^\ufeff?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "")
+          .trim();
+        const lines = stripped.split(/\r?\n/).filter((l) => l.trim().length > 0);
+        const excerpt = lines.slice(0, 6).join("\n");
+        setResolved({
+          path: note.path,
+          title: note.title || target,
+          excerpt: lines.length > 6 ? `${excerpt}\n…` : excerpt,
+        });
+        setMissing(false);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setResolved(null);
+          setMissing(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [vaultId, target]);
+
+  const label = alias || (heading ? `${resolved?.title || target} § ${heading}` : resolved?.title || target);
+
+  return (
+    <span className="aim-note-embed-card" data-testid="note-embed-card">
+      <span className="aim-note-embed-header">
+        <button
+          type="button"
+          className="aim-preview-wikilink"
+          onClick={() => {
+            if (resolved?.path && onOpenNote) {
+              onOpenNote(resolved.path);
+            } else {
+              onOpenWikilink(target);
+            }
+          }}
+        >
+          📄 {label}
+        </button>
+        <span className="aim-line-badge">
+          {resolved ? resolved.path : missing ? "EMBED (MISSING)" : "EMBED"}
+        </span>
+      </span>
+      {resolved && resolved.excerpt && (
+        <span className="aim-note-embed-excerpt">{resolved.excerpt}</span>
+      )}
+    </span>
+  );
+};
+
+interface InlineRenderContext {
+  onOpenWikilink: (target: string) => void;
+  onOpenNote?: (path: string) => void;
+  vaultId?: string | null;
+  notePath?: string;
+}
+
+function renderInlineTokens(text: string, ctx: InlineRenderContext): React.ReactNode[] {
+  const { onOpenWikilink, onOpenNote, vaultId, notePath } = ctx;
   const tokenRegex =
     /(!?\[\[[^\]]+\]\]|`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\)|(?:^|\s)#[A-Za-z][A-Za-z0-9_/\-]*)/g;
   const parts: React.ReactNode[] = [];
@@ -28,13 +112,39 @@ function renderInlineTokens(
       const [target, heading] = targetAndHeading.split("#");
       const trimmedTarget = target.trim();
       const mediaKind = isEmbed ? isMediaEmbedTarget(trimmedTarget) : null;
-      if (isEmbed && mediaKind && vaultId) {
+      if (isEmbed && mediaKind) {
+        if (vaultId) {
+          parts.push(
+            <MediaEmbedCard
+              key={key}
+              vaultId={vaultId}
+              target={trimmedTarget}
+              sourceNotePath={notePath || ""}
+            />
+          );
+        } else {
+          parts.push(
+            <span key={key} className="aim-media-card aim-media-missing">
+              📎 {alias || trimmedTarget}
+            </span>
+          );
+        }
+      } else if (isEmbed && isNonNoteAssetTarget(trimmedTarget)) {
         parts.push(
-          <MediaEmbedCard
+          <span key={key} className="aim-media-card aim-media-missing">
+            📎 {alias || trimmedTarget}
+          </span>
+        );
+      } else if (isEmbed) {
+        parts.push(
+          <NoteTransclusionCard
             key={key}
             vaultId={vaultId}
             target={trimmedTarget}
-            sourceNotePath={notePath || ""}
+            heading={heading}
+            alias={alias}
+            onOpenWikilink={onOpenWikilink}
+            onOpenNote={onOpenNote}
           />
         );
       } else {
@@ -46,7 +156,7 @@ function renderInlineTokens(
             className="aim-preview-wikilink"
             onClick={() => onOpenWikilink(trimmedTarget)}
           >
-            {isEmbed ? `📎 ${label}` : `[[${label}]]`}
+            {`[[${label}]]`}
           </button>
         );
       }
@@ -142,6 +252,13 @@ export const MarkdownPreview: React.FC<{
   onToggleTaskLine,
   onToggleVaultTask,
 }) => {
+  const inlineCtx: InlineRenderContext = {
+    onOpenWikilink,
+    onOpenNote,
+    vaultId,
+    notePath,
+  };
+
   // Strip top YAML frontmatter block while tracking real 1-based line offsets
   let body = content;
   let lineOffset = 0;
@@ -164,14 +281,21 @@ export const MarkdownPreview: React.FC<{
       continue;
     }
 
-    // Fenced code block (or live aim-query / dataview block)
-    const fenceMatch = /^[ \t]*(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fenceMatch) {
+    // CommonMark fenced code block (matching fence character and minimum length)
+    const fenceMatch = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fenceMatch && !(fenceMatch[1][0] === "`" && fenceMatch[2].includes("`"))) {
+      const fenceSeq = fenceMatch[1];
+      const fenceChar = fenceSeq[0];
+      const fenceLen = fenceSeq.length;
       const lang = fenceMatch[2].trim();
       const langLow = lang.toLowerCase();
       const codeLines: string[] = [];
       i++;
-      while (i < lines.length && !/^[ \t]*(`{3,}|~{3,})/.test(lines[i])) {
+      while (i < lines.length) {
+        const closeMatch = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[i]);
+        if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+          break;
+        }
         codeLines.push(lines[i]);
         i++;
       }
@@ -252,7 +376,7 @@ export const MarkdownPreview: React.FC<{
         React.createElement(
           `h${lvl}`,
           { key: `h-${realLineNo}`, className: `aim-preview-h${lvl}` },
-          renderInlineTokens(hMatch[2], onOpenWikilink)
+          renderInlineTokens(hMatch[2], inlineCtx)
         )
       );
       i++;
@@ -272,9 +396,11 @@ export const MarkdownPreview: React.FC<{
         const title = calloutHeader[2] || calloutHeader[1].toUpperCase();
         elements.push(
           <div key={`callout-${realLineNo}`} className={`aim-callout-box aim-callout-${kind}`}>
-            <div className="aim-callout-title">{title}</div>
+            <div className="aim-callout-title">{renderInlineTokens(title, inlineCtx)}</div>
             {quoteLines.slice(1).map((ql, qIdx) => (
-              <p key={qIdx}>{renderInlineTokens(ql, onOpenWikilink)}</p>
+              <div key={qIdx} className="aim-callout-line">
+                {renderInlineTokens(ql, inlineCtx)}
+              </div>
             ))}
           </div>
         );
@@ -282,7 +408,7 @@ export const MarkdownPreview: React.FC<{
         elements.push(
           <blockquote key={`q-${realLineNo}`} className="aim-preview-quote">
             {quoteLines.map((ql, qIdx) => (
-              <p key={qIdx}>{renderInlineTokens(ql, onOpenWikilink)}</p>
+              <div key={qIdx}>{renderInlineTokens(ql, inlineCtx)}</div>
             ))}
           </blockquote>
         );
@@ -312,7 +438,7 @@ export const MarkdownPreview: React.FC<{
             <thead>
               <tr>
                 {headers.map((h, hIdx) => (
-                  <th key={hIdx}>{renderInlineTokens(h, onOpenWikilink)}</th>
+                  <th key={hIdx}>{renderInlineTokens(h, inlineCtx)}</th>
                 ))}
               </tr>
             </thead>
@@ -320,7 +446,7 @@ export const MarkdownPreview: React.FC<{
               {rows.map((r, rIdx) => (
                 <tr key={rIdx}>
                   {r.map((cell, cIdx) => (
-                    <td key={cIdx}>{renderInlineTokens(cell, onOpenWikilink)}</td>
+                    <td key={cIdx}>{renderInlineTokens(cell, inlineCtx)}</td>
                   ))}
                 </tr>
               ))}
@@ -331,7 +457,7 @@ export const MarkdownPreview: React.FC<{
       continue;
     }
 
-    // Task or bullet list item
+    // Task list item
     const taskMatch = /^(\s*)[-*+]\s+\[([ xX/\-])\]\s+(.+)$/.exec(line);
     if (taskMatch) {
       const checked = taskMatch[2].toLowerCase() === "x";
@@ -344,7 +470,7 @@ export const MarkdownPreview: React.FC<{
             onChange={() => onToggleTaskLine(realLineNo)}
           />
           <span className={checked ? "aim-task-done" : ""}>
-            {renderInlineTokens(taskMatch[3], onOpenWikilink)}
+            {renderInlineTokens(taskMatch[3], inlineCtx)}
           </span>
         </div>
       );
@@ -352,12 +478,13 @@ export const MarkdownPreview: React.FC<{
       continue;
     }
 
-    const listMatch = /^(\s*)[-*+]\s+(.+)$/.exec(line);
+    // Bullet or numbered list item
+    const listMatch = /^(\s*)(?:[-*+]|\d+\.)\s+(.+)$/.exec(line);
     if (listMatch) {
       elements.push(
         <div key={`li-${realLineNo}`} className="aim-preview-bullet">
           <span className="aim-bullet-dot">•</span>
-          <span>{renderInlineTokens(listMatch[2], onOpenWikilink)}</span>
+          <span>{renderInlineTokens(listMatch[2], inlineCtx)}</span>
         </div>
       );
       i++;
@@ -366,7 +493,7 @@ export const MarkdownPreview: React.FC<{
 
     elements.push(
       <div key={`p-${realLineNo}`} className="aim-preview-p">
-        {renderInlineTokens(line, onOpenWikilink, vaultId, notePath)}
+        {renderInlineTokens(line, inlineCtx)}
       </div>
     );
     i++;

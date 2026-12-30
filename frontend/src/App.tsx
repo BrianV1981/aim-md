@@ -6,6 +6,7 @@ import {
   FilePlus2,
   FileText,
   Folder,
+  FolderMinus,
   FolderOpen,
   FolderPlus,
   Globe,
@@ -34,11 +35,12 @@ import { KanbanBoard } from "./components/KanbanBoard";
 import { MarkdownPreview } from "./components/MarkdownPreview";
 import {
   CoffeeSupportCard,
+  GlobalScrambleText,
   MatrixButton,
-  ScrambleText,
   SovereignHeroCard,
   ThemeSwatchGrid,
 } from "./components/MatrixControls";
+import { isMediaEmbedTarget, isNonNoteAssetTarget } from "./components/MediaEmbedCard";
 import { PublishModal } from "./components/PublishModal";
 import { QuickSwitcherModal } from "./components/QuickSwitcherModal";
 import { RightInspector } from "./components/RightInspector";
@@ -50,7 +52,7 @@ import {
   OfflineDraftEntry,
   removeOfflineDraft,
 } from "./sync/offlineQueue";
-import { useMatrixPulse } from "./theme/scramble";
+import { useMatrixPulseDispatch } from "./theme/scramble";
 import { AIM_THEMES, AimThemeKey, applyAimTheme, loadStoredTheme } from "./theme/themes";
 
 const RecursiveTree: React.FC<{
@@ -108,7 +110,7 @@ const RecursiveTree: React.FC<{
 };
 
 export const App: React.FC = () => {
-  const { globalTick, pulseMatrix } = useMatrixPulse();
+  const pulseMatrix = useMatrixPulseDispatch();
   const [themeKey, setThemeKey] = useState<AimThemeKey>(() => loadStoredTheme());
 
   const [vaults, setVaults] = useState<VaultInfo[]>([]);
@@ -125,6 +127,7 @@ export const App: React.FC = () => {
     "saved" | "dirty" | "saving" | "conflict" | "readonly" | "offline" | "error"
   >("saved");
   const [saveErrorDetail, setSaveErrorDetail] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [offlineDrafts, setOfflineDrafts] = useState<OfflineDraftEntry[]>([]);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
@@ -132,6 +135,9 @@ export const App: React.FC = () => {
     serverEtag: string | null;
     serverContent: string | null;
   } | null>(null);
+
+  const [confirmDeleteNoteOpen, setConfirmDeleteNoteOpen] = useState(false);
+  const [confirmUnmountVaultOpen, setConfirmUnmountVaultOpen] = useState(false);
 
   const [editorMode, setEditorMode] = useState<"live" | "split" | "read" | "kanban">("live");
   const [tasksModalOpen, setTasksModalOpen] = useState(false);
@@ -220,6 +226,21 @@ export const App: React.FC = () => {
   refreshVaultSidebarsRef.current = refreshVaultSidebars;
   const graphLocalModeRef = useRef(graphLocalMode);
   graphLocalModeRef.current = graphLocalMode;
+
+  const handleToggleGraphMode = useCallback((nextLocal: boolean) => {
+    graphLocalModeRef.current = nextLocal;
+    setGraphLocalMode(nextLocal);
+    const vid = activeVaultIdRef.current;
+    if (!vid) return;
+    aimApi
+      .getGraph(vid, nextLocal && activeNoteRef.current ? activeNoteRef.current.path : undefined, 2)
+      .then((gr) => {
+        if (activeVaultIdRef.current === vid) {
+          setGraph(gr);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const saveSnapshot = useCallback(
     (snapshot: {
@@ -406,35 +427,44 @@ export const App: React.FC = () => {
         debounceTimerRef.current = null;
       }
 
-      const note = await aimApi.readNote(vid, path);
-      notePersistedRef.current.set(`${vid}::${note.path}`, {
-        etag: note.etag,
-        content: note.content,
-      });
-      activeNoteRef.current = note;
-      draftContentRef.current = note.content;
-      latestEtagRef.current = note.etag;
-      setActiveNote(note);
-      setDraftContent(note.content);
-      setConflictData(null);
-      setSaveErrorDetail(null);
+      try {
+        const note = await aimApi.readNote(vid, path);
+        notePersistedRef.current.set(`${vid}::${note.path}`, {
+          etag: note.etag,
+          content: note.content,
+        });
+        activeNoteRef.current = note;
+        draftContentRef.current = note.content;
+        latestEtagRef.current = note.etag;
+        setActiveNote(note);
+        setDraftContent(note.content);
+        setConflictData(null);
+        setSaveErrorDetail(null);
+        setActionError(null);
+        setConfirmDeleteNoteOpen(false);
 
-      const isKanbanFm = Boolean(note.frontmatter?.["kanban"] || note.frontmatter?.["kanban-plugin"]);
-      if (isKanbanFm) {
-        setEditorMode("kanban");
-      } else {
-        setEditorMode((prev) => (prev === "kanban" ? "live" : prev));
-      }
-      const vaultObj = vaults.find((v) => v.id === vid);
-      setSaveState(vaultObj?.read_only ? "readonly" : "saved");
+        const isKanbanFm = Boolean(note.frontmatter?.["kanban"] || note.frontmatter?.["kanban-plugin"]);
+        if (isKanbanFm) {
+          setEditorMode("kanban");
+        } else {
+          setEditorMode((prev) => (prev === "kanban" ? "live" : prev));
+        }
+        const vaultObj = vaults.find((v) => v.id === vid);
+        setSaveState(vaultObj?.read_only ? "readonly" : "saved");
 
-      const [bl, gr] = await Promise.all([
-        aimApi.getBacklinks(vid, note.path),
-        aimApi.getGraph(vid, graphLocalModeRef.current ? note.path : undefined, 2),
-      ]);
-      if (activeVaultIdRef.current === vid && activeNoteRef.current?.path === note.path) {
-        setBacklinks(bl);
-        setGraph(gr);
+        // Only re-fetch graph on note switch when in local neighborhood mode (global graph is already loaded!)
+        const [bl, localGraph] = await Promise.all([
+          aimApi.getBacklinks(vid, note.path),
+          graphLocalModeRef.current ? aimApi.getGraph(vid, note.path, 2) : Promise.resolve(null),
+        ]);
+        if (activeVaultIdRef.current === vid && activeNoteRef.current?.path === note.path) {
+          setBacklinks(bl);
+          if (localGraph) {
+            setGraph(localGraph);
+          }
+        }
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : `Failed to open note: ${path}`);
       }
     },
     [vaults, flushCurrentDirtyDraft]
@@ -455,7 +485,15 @@ export const App: React.FC = () => {
 
   // Load tree & initial note when activeVaultId changes
   useEffect(() => {
-    if (!activeVaultId) return;
+    if (!activeVaultId) {
+      activeNoteRef.current = null;
+      draftContentRef.current = "";
+      setActiveNote(null);
+      setDraftContent("");
+      setTree([]);
+      setAllFiles([]);
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
@@ -472,8 +510,10 @@ export const App: React.FC = () => {
           setActiveNote(null);
           setDraftContent("");
         }
-      } catch {
-        // ignore
+      } catch (err) {
+        if (!cancelled) {
+          setActionError(err instanceof Error ? err.message : "Failed to load vault contents");
+        }
       }
     })();
     return () => {
@@ -487,15 +527,6 @@ export const App: React.FC = () => {
     if (!activeVaultId) return;
     aimApi.getCalendarMonth(activeVaultId, calYear, calMonth).then(setCalData).catch(() => {});
   }, [activeVaultId, calYear, calMonth]);
-
-  // Refresh graph when toggling local vs global
-  useEffect(() => {
-    if (!activeVaultId) return;
-    aimApi
-      .getGraph(activeVaultId, graphLocalMode && activeNote ? activeNote.path : undefined, 2)
-      .then(setGraph)
-      .catch(() => {});
-  }, [activeVaultId, graphLocalMode, activeNote]);
 
   // Live WebSocket filesystem event stream (depends ONLY on activeVaultId with exponential reconnect backoff)
   useEffect(() => {
@@ -768,7 +799,9 @@ export const App: React.FC = () => {
   const handleOpenWikilink = useCallback(
     async (rawTarget: string) => {
       if (!activeVaultId) return;
-      const cleaned = rawTarget.trim().replace(/\\/g, "/");
+      const cleaned = rawTarget.trim().split("#")[0].split("|")[0].trim().replace(/\\/g, "/");
+      if (!cleaned) return;
+
       const exactMatch =
         allFiles.find((f) => f.toLowerCase() === cleaned.toLowerCase()) ||
         allFiles.find((f) => f.toLowerCase() === `${cleaned.toLowerCase()}.md`) ||
@@ -780,15 +813,26 @@ export const App: React.FC = () => {
         await openNote(exactMatch);
         return;
       }
+
+      // CRITICAL (MD-026): Never create bogus `<media>.md` files when clicking missing media/binary embeds!
+      if (isMediaEmbedTarget(cleaned) || isNonNoteAssetTarget(cleaned)) {
+        setActionError(`Attachment not found in vault: ${cleaned}`);
+        return;
+      }
+
       if (activeVault?.read_only) return;
-      const newPath = cleaned.toLowerCase().endsWith(".md") ? cleaned : `${cleaned}.md`;
-      const stem = newPath.split("/").pop()?.replace(/\.md$/i, "") || cleaned;
-      await aimApi.writeNote(activeVaultId, {
-        path: newPath,
-        content: `# ${stem}\n\n`,
-      });
-      await refreshVaultSidebars(activeVaultId, newPath);
-      await openNote(newPath);
+      try {
+        const newPath = /\.(md|markdown)$/i.test(cleaned) ? cleaned : `${cleaned}.md`;
+        const stem = newPath.split("/").pop()?.replace(/\.(md|markdown)$/i, "") || cleaned;
+        await aimApi.writeNote(activeVaultId, {
+          path: newPath,
+          content: `# ${stem}\n\n`,
+        });
+        await refreshVaultSidebars(activeVaultId, newPath);
+        await openNote(newPath);
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : `Failed to create note: ${cleaned}`);
+      }
     },
     [activeVaultId, allFiles, activeVault?.read_only, openNote, refreshVaultSidebars]
   );
@@ -797,18 +841,67 @@ export const App: React.FC = () => {
     if (!activeVaultId || activeVault?.read_only) return;
     const trimmed = rawPath.trim().replace(/\\/g, "/");
     if (!trimmed) return;
-    const finalPath = trimmed.toLowerCase().endsWith(".md") ? trimmed : `${trimmed}.md`;
-    if (!allFiles.includes(finalPath)) {
-      const title = finalPath.split("/").pop()?.replace(/\.md$/i, "") || "Untitled";
-      await aimApi.writeNote(activeVaultId, {
-        path: finalPath,
-        content: `# ${title}\n\n`,
-      });
-      await refreshVaultSidebars(activeVaultId, finalPath);
+    const finalPath = /\.(md|markdown)$/i.test(trimmed) ? trimmed : `${trimmed}.md`;
+    try {
+      if (!allFiles.includes(finalPath)) {
+        const title = finalPath.split("/").pop()?.replace(/\.(md|markdown)$/i, "") || "Untitled";
+        await aimApi.writeNote(activeVaultId, {
+          path: finalPath,
+          content: `# ${title}\n\n`,
+        });
+        await refreshVaultSidebars(activeVaultId, finalPath);
+      }
+      setNewNoteName("");
+      setNewNoteInputOpen(false);
+      await openNote(finalPath);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : `Failed to create note: ${finalPath}`);
     }
-    setNewNoteName("");
-    setNewNoteInputOpen(false);
-    await openNote(finalPath);
+  };
+
+  const handleConfirmDeleteNote = async () => {
+    if (!activeVaultId || !activeNote) return;
+    setConfirmDeleteNoteOpen(false);
+    try {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      await aimApi.deleteNote(
+        activeVaultId,
+        activeNote.path,
+        latestEtagRef.current ?? undefined
+      );
+      notePersistedRef.current.delete(`${activeVaultId}::${activeNote.path}`);
+      await removeOfflineDraft(activeVaultId, activeNote.path);
+      const files = await refreshVaultSidebars(activeVaultId, null);
+      if (files[0]) {
+        await openNote(files[0], activeVaultId, { skipFlush: true });
+      } else {
+        activeNoteRef.current = null;
+        draftContentRef.current = "";
+        setActiveNote(null);
+        setDraftContent("");
+      }
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : `Failed to delete note: ${activeNote.path}`);
+    }
+  };
+
+  const handleConfirmUnmountVault = async () => {
+    if (!activeVaultId) return;
+    const removingId = activeVaultId;
+    setConfirmUnmountVaultOpen(false);
+    try {
+      await flushCurrentDirtyDraft();
+      const res = await aimApi.removeVault(removingId);
+      const list = await aimApi.listVaults();
+      setVaults(list.vaults);
+      setActiveVaultId(res.active_vault_id ?? list.active_vault_id ?? null);
+      setActionError(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to unmount vault");
+    }
   };
 
   const handleSelectDailyDate = async (dateIso: string) => {
@@ -823,55 +916,71 @@ export const App: React.FC = () => {
       const res = await aimApi.openOrCreateDaily(activeVaultId, dateIso);
       await refreshVaultSidebars(activeVaultId, res.note.path);
       await openNote(res.note.path);
-    } catch {
-      // ignore if read-only and missing
+    } catch (err) {
+      if (!activeVault?.read_only) {
+        setActionError(err instanceof Error ? err.message : `Failed to open Daily Note ${dateIso}`);
+      }
     }
   };
 
   const handleToggleTask = async (path: string, lineNumber: number) => {
     if (!activeVaultId || activeVault?.read_only) return;
-    if (activeNoteRef.current?.path === path) {
-      await flushCurrentDirtyDraft();
+    try {
+      if (activeNoteRef.current?.path === path) {
+        await flushCurrentDirtyDraft();
+      }
+      const updated = await aimApi.toggleTask(activeVaultId, {
+        path,
+        line_number: lineNumber,
+        expected_etag: activeNoteRef.current?.path === path ? latestEtagRef.current ?? undefined : undefined,
+      });
+      if (activeNoteRef.current?.path === path) {
+        await openNote(path, activeVaultId, { skipFlush: true });
+      }
+      await refreshVaultSidebars(activeVaultId, activeNoteRef.current?.path);
+      return updated;
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to toggle Markdown task");
+      return undefined;
     }
-    const updated = await aimApi.toggleTask(activeVaultId, {
-      path,
-      line_number: lineNumber,
-      expected_etag: activeNoteRef.current?.path === path ? latestEtagRef.current ?? undefined : undefined,
-    });
-    if (activeNoteRef.current?.path === path) {
-      await openNote(path, activeVaultId, { skipFlush: true });
-    }
-    await refreshVaultSidebars(activeVaultId, activeNoteRef.current?.path);
-    return updated;
   };
 
   const handleResolveConflictSaveCopy = async () => {
     if (!activeVaultId || !activeNote) return;
-    await aimApi.saveConflictCopy(activeVaultId, {
-      path: activeNote.path,
-      content: draftContent,
-      device_tag: "pwa",
-    });
-    await refreshVaultSidebars(activeVaultId, activeNote.path);
-    await openNote(activeNote.path, activeVaultId, { skipFlush: true });
+    try {
+      await aimApi.saveConflictCopy(activeVaultId, {
+        path: activeNote.path,
+        content: draftContent,
+        device_tag: "pwa",
+      });
+      await refreshVaultSidebars(activeVaultId, activeNote.path);
+      await openNote(activeNote.path, activeVaultId, { skipFlush: true });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to save conflict copy");
+    }
   };
 
   const handleAddVaultSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newVaultName.trim() || !newVaultPath.trim()) return;
-    const res = await aimApi.registerVault({
-      name: newVaultName.trim(),
-      path: newVaultPath.trim(),
-      read_only: newVaultReadOnly,
-      activate: true,
-    });
-    const list = await aimApi.listVaults();
-    setVaults(list.vaults);
-    setActiveVaultId(res.active_vault_id);
-    setNewVaultName("");
-    setNewVaultPath("");
-    setNewVaultReadOnly(false);
-    setNewVaultModalOpen(false);
+    try {
+      const res = await aimApi.registerVault({
+        name: newVaultName.trim(),
+        path: newVaultPath.trim(),
+        read_only: newVaultReadOnly,
+        activate: true,
+      });
+      const list = await aimApi.listVaults();
+      setVaults(list.vaults);
+      setActiveVaultId(res.active_vault_id);
+      setNewVaultName("");
+      setNewVaultPath("");
+      setNewVaultReadOnly(false);
+      setNewVaultModalOpen(false);
+      setActionError(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to mount local vault");
+    }
   };
 
   return (
@@ -898,7 +1007,7 @@ export const App: React.FC = () => {
             title="A.I.M. MD Sovereign Identity & Themes"
           >
             <span className="aim-brand-glyph">M</span>
-            <ScrambleText text="A.I.M. MD" triggerKey={globalTick} scrambleOnMount={true} />
+            <GlobalScrambleText text="A.I.M. MD" scrambleOnMount={true} />
             <span
               className={`aim-status-dot ${wsConnected ? "aim-pulse" : "disconnected"}`}
               title={wsConnected ? "Live Vault Watchdog Connected" : "Vault Watchdog Disconnected"}
@@ -913,9 +1022,13 @@ export const App: React.FC = () => {
               onChange={async (e) => {
                 const nextId = e.target.value;
                 pulseMatrix();
-                await flushCurrentDirtyDraft();
-                await aimApi.activateVault(nextId);
-                setActiveVaultId(nextId);
+                try {
+                  await flushCurrentDirtyDraft();
+                  await aimApi.activateVault(nextId);
+                  setActiveVaultId(nextId);
+                } catch (err) {
+                  setActionError(err instanceof Error ? err.message : "Failed to switch vault");
+                }
               }}
             >
               {vaults.map((v) => (
@@ -932,6 +1045,18 @@ export const App: React.FC = () => {
             icon={<FolderPlus size={13} />}
             onClick={() => setNewVaultModalOpen(true)}
           />
+
+          {activeVault && (
+            <button
+              type="button"
+              className="aim-icon-btn"
+              title="Unmount Active Vault"
+              aria-label="Unmount Active Vault"
+              onClick={() => setConfirmUnmountVaultOpen(true)}
+            >
+              <FolderMinus size={13} />
+            </button>
+          )}
         </div>
 
         <button
@@ -1003,6 +1128,13 @@ export const App: React.FC = () => {
         </div>
       </header>
 
+      {actionError && (
+        <div className="aim-action-error-banner" data-testid="ui-error-banner">
+          <span>{actionError}</span>
+          <MatrixButton label="DISMISS" variant="ghost" onClick={() => setActionError(null)} />
+        </div>
+      )}
+
       {/* 3-Pane Sovereign Cockpit */}
       <div
         className={[
@@ -1043,8 +1175,12 @@ export const App: React.FC = () => {
                           setSelectedTag(null);
                         } else {
                           setSelectedTag(t.tag);
-                          const res = await aimApi.search(activeVaultId, t.tag, false);
-                          if (res.results[0]) openNote(res.results[0].path);
+                          try {
+                            const res = await aimApi.search(activeVaultId, t.tag, false);
+                            if (res.results[0]) openNote(res.results[0].path);
+                          } catch (err) {
+                            setActionError(err instanceof Error ? err.message : "Tag search failed");
+                          }
                         }
                       }}
                     >
@@ -1154,25 +1290,8 @@ export const App: React.FC = () => {
                       type="button"
                       className="aim-icon-btn"
                       title="Delete Note"
-                      onClick={async () => {
-                        if (!activeVaultId) return;
-                        if (debounceTimerRef.current !== null) {
-                          window.clearTimeout(debounceTimerRef.current);
-                          debounceTimerRef.current = null;
-                        }
-                        await aimApi.deleteNote(
-                          activeVaultId,
-                          activeNote.path,
-                          latestEtagRef.current ?? undefined
-                        );
-                        const files = await refreshVaultSidebars(activeVaultId, null);
-                        if (files[0]) await openNote(files[0], activeVaultId, { skipFlush: true });
-                        else {
-                          activeNoteRef.current = null;
-                          draftContentRef.current = "";
-                          setActiveNote(null);
-                        }
-                      }}
+                      aria-label="Delete Note"
+                      onClick={() => setConfirmDeleteNoteOpen(true)}
                     >
                       <Trash2 size={13} />
                     </button>
@@ -1292,8 +1411,9 @@ export const App: React.FC = () => {
             backlinks={backlinks}
             graph={graph}
             graphLocalMode={graphLocalMode}
+            themeKey={themeKey}
             readOnly={Boolean(activeVault?.read_only)}
-            onToggleGraphMode={setGraphLocalMode}
+            onToggleGraphMode={handleToggleGraphMode}
             onOpenNote={(p) => openNote(p)}
             onOpenWikilink={handleOpenWikilink}
             onJumpToLine={(line) => setJumpToLine({ line, nonce: Date.now() })}
@@ -1304,17 +1424,21 @@ export const App: React.FC = () => {
             }}
             onAppendTasksToNote={async (newTasks) => {
               if (!activeVaultId || !activeNoteRef.current || activeVault?.read_only) return;
-              const flushed = await flushCurrentDirtyDraft();
-              const baseNote = flushed ?? activeNoteRef.current;
-              const block = newTasks.map((t) => `- [ ] ${t}`).join("\n");
-              const sep = baseNote.content.endsWith("\n") ? "" : "\n";
-              await aimApi.writeNote(activeVaultId, {
-                path: baseNote.path,
-                content: `${baseNote.content}${sep}\n${block}\n`,
-                expected_etag: latestEtagRef.current,
-              });
-              await openNote(baseNote.path, activeVaultId, { skipFlush: true });
-              await refreshVaultSidebars(activeVaultId, baseNote.path);
+              try {
+                const flushed = await flushCurrentDirtyDraft();
+                const baseNote = flushed ?? activeNoteRef.current;
+                const block = newTasks.map((t) => `- [ ] ${t}`).join("\n");
+                const sep = baseNote.content.endsWith("\n") ? "" : "\n";
+                await aimApi.writeNote(activeVaultId, {
+                  path: baseNote.path,
+                  content: `${baseNote.content}${sep}\n${block}\n`,
+                  expected_etag: latestEtagRef.current,
+                });
+                await openNote(baseNote.path, activeVaultId, { skipFlush: true });
+                await refreshVaultSidebars(activeVaultId, baseNote.path);
+              } catch (err) {
+                setActionError(err instanceof Error ? err.message : "Failed to append extracted tasks");
+              }
             }}
             onNoteMutated={async () => {
               if (!activeVaultId || !activeNoteRef.current) return;
@@ -1338,6 +1462,7 @@ export const App: React.FC = () => {
       {/* Global Task Rollup Modal */}
       <TasksModal
         open={tasksModalOpen}
+        vaultId={activeVaultId}
         tasks={vaultTasks}
         tags={tags}
         readOnly={Boolean(activeVault?.read_only)}
@@ -1367,6 +1492,74 @@ export const App: React.FC = () => {
         defaultTheme={themeKey}
         onClose={() => setPublishModalOpen(false)}
       />
+
+      {/* Confirm Delete Note Modal */}
+      {confirmDeleteNoteOpen && activeNote && (
+        <div
+          className="aim-modal-backdrop"
+          onClick={() => setConfirmDeleteNoteOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          data-testid="confirm-delete-note-modal"
+        >
+          <div className="aim-dialog-card" onClick={(e) => e.stopPropagation()}>
+            <div className="aim-dialog-body">
+              <div className="aim-section-label">CONFIRM NOTE DELETION</div>
+              <p style={{ margin: 0, fontSize: 13 }}>
+                Delete <code>{activeNote.path}</code> from disk? This permanently deletes the Markdown file
+                from your vault.
+              </p>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                <MatrixButton
+                  label="CANCEL"
+                  variant="outline"
+                  onClick={() => setConfirmDeleteNoteOpen(false)}
+                />
+                <MatrixButton
+                  label="DELETE NOTE"
+                  variant="amber"
+                  data-testid="confirm-delete-note-btn"
+                  onClick={handleConfirmDeleteNote}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Unmount Vault Modal */}
+      {confirmUnmountVaultOpen && activeVault && (
+        <div
+          className="aim-modal-backdrop"
+          onClick={() => setConfirmUnmountVaultOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          data-testid="confirm-unmount-vault-modal"
+        >
+          <div className="aim-dialog-card" onClick={(e) => e.stopPropagation()}>
+            <div className="aim-dialog-body">
+              <div className="aim-section-label">UNMOUNT VAULT FROM REGISTRY</div>
+              <p style={{ margin: 0, fontSize: 13 }}>
+                Unmount <strong>{activeVault.name}</strong>? Your Markdown files on disk are preserved
+                untouched; this only removes the vault from the active A.I.M. MD registry.
+              </p>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+                <MatrixButton
+                  label="CANCEL"
+                  variant="outline"
+                  onClick={() => setConfirmUnmountVaultOpen(false)}
+                />
+                <MatrixButton
+                  label="UNMOUNT VAULT"
+                  variant="amber"
+                  data-testid="confirm-unmount-vault-btn"
+                  onClick={handleConfirmUnmountVault}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Sovereign Hero, 6-Theme Switcher & Buy Me a Coffee Modal */}
       {themeModalOpen && (

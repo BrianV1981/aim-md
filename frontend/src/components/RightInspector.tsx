@@ -15,6 +15,7 @@ export const RightInspector: React.FC<{
   backlinks: BacklinksResponse | null;
   graph: GraphResponse | null;
   graphLocalMode: boolean;
+  themeKey?: string;
   readOnly: boolean;
   onToggleGraphMode: (local: boolean) => void;
   onOpenNote: (path: string) => void;
@@ -34,6 +35,7 @@ export const RightInspector: React.FC<{
   backlinks,
   graph,
   graphLocalMode,
+  themeKey,
   readOnly,
   onToggleGraphMode,
   onOpenNote,
@@ -237,6 +239,7 @@ export const RightInspector: React.FC<{
             graph={graph}
             activeNotePath={activeNotePath}
             localMode={graphLocalMode}
+            themeKey={themeKey}
             onToggleMode={onToggleGraphMode}
             onSelectNode={onOpenNote}
           />
