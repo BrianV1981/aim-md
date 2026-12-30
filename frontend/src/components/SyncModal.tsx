@@ -318,7 +318,7 @@ export const SyncModal: React.FC<{
               </div>
             )}
 
-            {(cfg.transport === "webdav" || cfg.transport === "s3") && (
+            {cfg.transport !== "git" && (
               <div className="aim-aimenc-box">
                 <label className="aim-task-row">
                   <input

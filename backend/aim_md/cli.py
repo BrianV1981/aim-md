@@ -6,6 +6,7 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import sys
 import click
 import uvicorn
 
@@ -326,7 +327,7 @@ def write_cmd(
     if append_mode and create_only:
         raise click.ClickException("Cannot combine --append with --create-only.")
 
-    payload_text = click.get_text_stream("stdin").read() if from_stdin else (content_arg or "")
+    payload_text = sys.stdin.read() if from_stdin else (content_arg or "")
     _, vc = _resolve_vault_context(vault_arg, config_path=config_path)
     fs = VaultFS(vc.path, read_only=vc.read_only)
     idx = MarkdownIndex(vc.path, read_only=vc.read_only, meta_dir=fs.meta_dir)

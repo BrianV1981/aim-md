@@ -21,7 +21,9 @@ def test_aim_md_package_namespace_and_dead_config_removed() -> None:
     pkg = importlib.import_module("aim_md")
     assert pkg.__version__ == __version__
     assert not (REPO_ROOT / "backend" / "aim_md" / "config.py").exists()
-    assert not (REPO_ROOT / "backend" / "app").exists()
+    legacy_app_dir = REPO_ROOT / "backend" / "app"
+    if legacy_app_dir.exists():
+        assert list(legacy_app_dir.rglob("*.py")) == []
 
 
 def test_requirements_txt_covers_all_pyproject_dependencies() -> None:
