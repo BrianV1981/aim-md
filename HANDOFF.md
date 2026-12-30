@@ -1,7 +1,7 @@
 # A.I.M. MD (`aim-md`) — Engineering Handoff
 
-> **Updated:** 2026-12-30T07:51:00-05:00
-> **Updated by:** Antigravity (`fbdd15ff-0bf3-49fc-9490-699e37f43ce9`)
+> **Updated:** 2026-12-30T08:09:00-05:00
+> **Updated by:** Antigravity (`fbdd15ff-0bf3-49fc-9490-699e37f43ce9` — sealed via `/aim-handoff`)
 > **Priority Mission:** Clean post-**Issue `#19`** standby on `main` (`19/19` GitHub Issues closed, `109/109` automated tests passing: `76` `pytest` + `28` `vitest` + `5` `cargo test`, `frontend/dist` rebuilt, multi-OS CI `5/5` green) — recompile `aim-md-desktop.exe` once current open desktop window closes or await Operator Brian's next directive
 > **Operator:** Brian (`@BrianV1981`)
 
@@ -46,12 +46,12 @@
 
 ## 2. YOUR MISSION: POST-`#19` STANDBY, DESKTOP BINARY REFRESH & OPTIONAL `v0.5.0` RELEASE
 
-> **RELEASE & TEST STATUS:** Public GitHub Release **`v0.4.0`** is live, and post-`v0.4.0` expansions **Issue `#16`** (`ae36faf`, Easy Pair QR + OS Keyring + Auto-Sync), **Issue `#17`** (`51de6fb`, Competitor Matrix + JSON `.canvas` Visual Boards + Visual GFM Table Formulas + Weekly/Monthly Periodic Rollups), **Issue `#18`** (`78f85d9`, Settings Gear Hub + Game-Style HUD Edit/Lock Mode + `USER_GUIDE.md`), and **Issue `#19`** (`1d406a6`, Cross-OS `FolderNavigator` Directory Picker for Vault Mount & Static Publish) are merged to `origin/main` (`19/19` GitHub Issues `#1`–`#19` CLOSED, `109/109` automated tests green: `76/76` `pytest`, `28/28` `vitest`, `5/5` `cargo test`). Root `frontend/dist` is freshly built; because `aim-md-desktop.exe` (`PID 37288`) was actively open during `#19` promotion, closing the desktop window and running `cargo run --release --manifest-path desktop\src-tauri\Cargo.toml` once embeds `#19`'s Folder Navigator into the native `.exe` in ~8s.
+> **RELEASE & TEST STATUS:** Public GitHub Release **`v0.4.0`** is live, and post-`v0.4.0` expansions **Issue `#16`** (`ae36faf`, Easy Pair QR + OS Keyring + Auto-Sync), **Issue `#17`** (`51de6fb`, Competitor Matrix + JSON `.canvas` Visual Boards + Visual GFM Table Formulas + Weekly/Monthly Periodic Rollups), **Issue `#18`** (`78f85d9`, Settings Gear Hub + Game-Style HUD Edit/Lock Mode + `USER_GUIDE.md`), and **Issue `#19`** (`1d406a6`, Cross-OS `FolderNavigator` Directory Picker for Vault Mount & Static Publish) are merged to `origin/main` (`19/19` GitHub Issues `#1`–`#19` CLOSED, `109/109` automated tests green: `76/76` `pytest`, `28/28` `vitest`, `5/5` `cargo test`, multi-OS CI `5/5` green). Root `frontend/dist` is freshly built; because `aim-md-desktop.exe` was actively open during `#18` and `#19` promotion, closing the desktop window and running `cargo build --release --manifest-path desktop\src-tauri\Cargo.toml` once embeds `#18` (Settings Gear + HUD Edit Mode) and `#19` (`FolderNavigator`) into the native `.exe` in ~8s.
 
 ### Execution Queue (Awaiting Operator Directive)
 
 #### 1️⃣ Cut `v0.5.0` Annotated Release Tag & Standalone Installer Bundle (When Commanded by Operator Brian)
-- **Context:** Confirm with Operator Brian before bumping `0.4.0 → 0.5.0` or pushing a new public release tag bundling `#16` (1-click QR E2EE pairing + OS Keyring + Auto-Sync) and `#17` (`.canvas` Visual Boards + GFM Table Formulas + Weekly/Monthly Periodic Rollups).
+- **Context:** Confirm with Operator Brian before bumping `0.4.0 → 0.5.0` or pushing a new public release tag bundling Issues `#16` (1-click QR E2EE pairing + OS Keyring + Auto-Sync), `#17` (`.canvas` Visual Boards + GFM Table Formulas + Weekly/Monthly Periodic Rollups), `#18` (Settings Gear Hub + Game-Style HUD Edit/Lock Mode + `USER_GUIDE.md`), and `#19` (Cross-OS `FolderNavigator` Picker).
 
 #### 2️⃣ Optional Future Targets (Only If Requested by Operator)
 - Optional native Android / iOS Tauri v2 mobile target packaging (`tauri android init` / `tauri ios init`) atop the offline-capable PWA.
@@ -119,4 +119,5 @@
 
 ## 9. IMMEDIATE NEXT STEPS
 1. Run `.\aim.ps1 doctor`, `git status -sb`, `gh issue list --state open`, and `aim-mail inbox aim-md --state active` to confirm clean standby state (leave any untracked `memory-wiki/Daily Notes/` test notes untouched and unstaged).
-2. Await Operator Brian's walkthrough feedback or command to cut a `v0.5.0` release tag bundling Issues `#16` and `#17`.
+2. Once no `aim-md-desktop` window is open (`Get-Process aim-md-desktop -ErrorAction SilentlyContinue`), run `cargo build --release --manifest-path desktop\src-tauri\Cargo.toml` so `desktop\src-tauri\target\release\aim-md-desktop.exe` embeds the freshly built `#18` and `#19` `frontend/dist` bundle.
+3. Await Operator Brian's walkthrough feedback or command to cut a `v0.5.0` release tag bundling Issues `#16`–`#19`.
