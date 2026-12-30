@@ -1025,7 +1025,7 @@ export const App: React.FC = () => {
               <input
                 type="text"
                 className="aim-input-field"
-                placeholder="Absolute Directory Path (e.g. C:\Users\you\Notes)"
+                placeholder="Absolute Directory Path (e.g. ~/Notes or D:\Vaults\Notes)"
                 value={newVaultPath}
                 onChange={(e) => setNewVaultPath(e.target.value)}
                 required
