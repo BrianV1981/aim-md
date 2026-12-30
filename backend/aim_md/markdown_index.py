@@ -18,8 +18,8 @@ from aim_md.vault_fs import HIDDEN_SKIP_DIRS, VaultFS, compute_etag, resolve_vau
 
 
 FRONTMATTER_RE = re.compile(r"\A\ufeff?---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
-FENCE_OPEN_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
-INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+FENCE_LINE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+MULTI_INLINE_CODE_RE = re.compile(r"(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 WIKILINK_RE = re.compile(r"(!?)\[\[([^\]|#\r\n]+)(?:#([^\]|\r\n]+))?(?:\|([^\]\r\n]+))?\]\]")
 HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*$")
 TASK_RE = re.compile(r"^[ \t]*[-*+][ \t]+\[([ xX/\-])\][ \t]+(.+?)[ \t]*$")
@@ -27,7 +27,7 @@ INLINE_TAG_RE = re.compile(r"(?:(?<=^)|(?<=[\s(\[{]))#([A-Za-z][A-Za-z0-9_/\-]*)
 DUE_DATE_RE = re.compile(r"(?:📅|due::)[ \t]*(\d{4}-\d{2}-\d{2})")
 MEDIA_EXTENSIONS = frozenset({
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg",
-    ".m4a", ".ogg", ".flac", ".mp3", ".wav", ".mp4", ".webm", ".pdf",
+    ".m4a", ".ogg", ".opus", ".flac", ".mp3", ".wav", ".amr", ".aac", ".mp4", ".webm", ".pdf",
 })
 
 
@@ -36,29 +36,79 @@ def _slugify_heading(text: str) -> str:
     return re.sub(r"[\s_]+", "-", slug).strip("-")
 
 
+def is_commonmark_fence_open(line: str) -> tuple[str, int] | None:
+    """Returns `(fence_char, fence_len)` if `line` opens a CommonMark fenced code block, else `None`."""
+    m = FENCE_LINE_RE.match(line)
+    if not m:
+        return None
+    token, rest = m.group(1), m.group(2)
+    ch = token[0]
+    # CommonMark §4.5: A backtick fence info string cannot contain any backtick character (e.g. ```inline``` is NOT a fence!)
+    if ch == "`" and "`" in rest:
+        return None
+    return ch, len(token)
+
+
+def is_commonmark_fence_close(line: str, fence_char: str, fence_len: int) -> bool:
+    """Returns True if `line` closes an open CommonMark fenced block of `(fence_char, fence_len)`."""
+    m = FENCE_LINE_RE.match(line)
+    if not m:
+        return False
+    token, rest = m.group(1), m.group(2)
+    return token[0] == fence_char and len(token) >= fence_len and rest.strip() == ""
+
+
+def compute_fenced_line_numbers(content: str) -> set[int]:
+    """Returns 1-based line numbers across `content` that belong to fenced code blocks (including fence delimiter lines)."""
+    fm_match = FRONTMATTER_RE.match(content)
+    start_idx0 = content[: fm_match.end()].count("\n") if fm_match else 0
+    lines = content.splitlines()
+    fenced: set[int] = set()
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    for idx0 in range(start_idx0, len(lines)):
+        raw_line = lines[idx0]
+        if not in_fence:
+            opened = is_commonmark_fence_open(raw_line)
+            if opened is not None:
+                in_fence = True
+                fence_char, fence_len = opened
+                fenced.add(idx0 + 1)
+        else:
+            fenced.add(idx0 + 1)
+            if is_commonmark_fence_close(raw_line, fence_char, fence_len):
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+    return fenced
+
+
+def _mask_inline_code_spans(raw_line: str) -> str:
+    return MULTI_INLINE_CODE_RE.sub(lambda match: " " * len(match.group(0)), raw_line)
+
+
 def _mask_code_preserving_lines(body: str) -> list[str]:
-    """Masks fenced code blocks and inline code spans while keeping exact 1-based line alignment."""
+    """Masks CommonMark fenced code blocks and multi-backtick inline spans while keeping exact 1-based line alignment."""
     masked_lines: list[str] = []
     in_fence = False
-    fence_marker = ""
+    fence_char = ""
+    fence_len = 0
     for raw_line in body.splitlines():
-        m = FENCE_OPEN_RE.match(raw_line)
-        if m:
-            token = m.group(1)
-            if not in_fence:
+        if not in_fence:
+            opened = is_commonmark_fence_open(raw_line)
+            if opened is not None:
                 in_fence = True
-                fence_marker = token[0] * len(token)
+                fence_char, fence_len = opened
                 masked_lines.append("")
                 continue
-            elif token[0] == fence_marker[0] and len(token) >= len(fence_marker):
-                in_fence = False
-                fence_marker = ""
-                masked_lines.append("")
-                continue
-        if in_fence:
-            masked_lines.append("")
+            masked_lines.append(_mask_inline_code_spans(raw_line))
         else:
-            masked_lines.append(INLINE_CODE_RE.sub(lambda match: " " * len(match.group(0)), raw_line))
+            masked_lines.append("")
+            if is_commonmark_fence_close(raw_line, fence_char, fence_len):
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
     return masked_lines
 
 
@@ -519,7 +569,7 @@ class MarkdownIndex:
                        l.is_embed, l.line_number, l.context
                 FROM links l
                 JOIN notes n ON n.path = l.source_path
-                WHERE (l.resolved_path = ? OR LOWER(l.target_raw) = LOWER(?))
+                WHERE (l.resolved_path = ? OR (l.resolved_path IS NULL AND LOWER(l.target_raw) = LOWER(?)))
                   AND l.source_path != ?
                 ORDER BY l.source_path, l.line_number;
                 """,
@@ -640,6 +690,32 @@ class MarkdownIndex:
             ).fetchall()
             return [{"tag": r["tag"], "count": r["count"]} for r in rows]
 
+    @staticmethod
+    def _escape_like(raw: str) -> str:
+        return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+    @staticmethod
+    def _extract_frontmatter_tags(frontmatter_json: str) -> set[str]:
+        try:
+            fm = json.loads(frontmatter_json)
+        except Exception:
+            return set()
+        if not isinstance(fm, dict):
+            return set()
+        raw_fm = fm.get("tags") or fm.get("tag")
+        tags: set[str] = set()
+        if isinstance(raw_fm, list):
+            for t in raw_fm:
+                cleaned = str(t).strip().lstrip("#").lower()
+                if cleaned:
+                    tags.add(cleaned)
+        elif isinstance(raw_fm, str):
+            for part in re.split(r"[,\s]+", raw_fm):
+                cleaned = part.strip().lstrip("#").lower()
+                if cleaned:
+                    tags.add(cleaned)
+        return tags
+
     def list_tasks(
         self,
         checked: bool | None = None,
@@ -653,20 +729,17 @@ class MarkdownIndex:
             params.append(1 if checked else 0)
         if folder:
             norm_folder = folder.strip("/").replace("\\", "/")
-            clauses.append("t.path LIKE ?")
-            params.append(f"{norm_folder}/%")
-        if tag:
-            clean_tag = tag.lstrip("#")
-            clauses.append(
-                "(EXISTS (SELECT 1 FROM tags tg WHERE tg.path = t.path AND tg.tag = ?) OR t.text LIKE ?)"
-            )
-            params.extend([clean_tag, f"%#{clean_tag}%"])
+            clauses.append("t.path LIKE ? ESCAPE '\\'")
+            params.append(f"{self._escape_like(norm_folder)}/%")
+
+        clean_tag_low = tag.strip().lstrip("#").lower() if (tag and tag.strip()) else None
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 f"""
-                SELECT t.path, n.title AS note_title, t.line_number, t.checked, t.status, t.text, t.due_date
+                SELECT t.path, n.title AS note_title, n.frontmatter_json,
+                       t.line_number, t.checked, t.status, t.text, t.due_date
                 FROM tasks t
                 JOIN notes n ON n.path = t.path
                 {where_sql}
@@ -674,18 +747,34 @@ class MarkdownIndex:
                 """,
                 params,
             ).fetchall()
-            return [
-                {
-                    "path": r["path"],
-                    "note_title": r["note_title"],
-                    "line_number": r["line_number"],
-                    "checked": bool(r["checked"]),
-                    "status": r["status"],
-                    "text": r["text"],
-                    "due_date": r["due_date"],
-                }
-                for r in rows
-            ]
+
+        results: list[dict[str, Any]] = []
+        fm_tag_cache: dict[str, set[str]] = {}
+        for r in rows:
+            if clean_tag_low:
+                p = r["path"]
+                if p not in fm_tag_cache:
+                    fm_tag_cache[p] = self._extract_frontmatter_tags(r["frontmatter_json"])
+                fm_tags = fm_tag_cache[p]
+                inline_task_tags = {m.group(1).lower() for m in INLINE_TAG_RE.finditer(r["text"])}
+                combined_tags = fm_tags | inline_task_tags
+                if not any(tg == clean_tag_low or tg.startswith(f"{clean_tag_low}/") for tg in combined_tags):
+                    continue
+            results.append({
+                "path": r["path"],
+                "note_title": r["note_title"],
+                "line_number": r["line_number"],
+                "checked": bool(r["checked"]),
+                "status": r["status"],
+                "text": r["text"],
+                "due_date": r["due_date"],
+            })
+        return results
+
+    def get_active_note_hashes(self) -> dict[str, str]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT path, sha256 FROM notes;").fetchall()
+            return {str(r["path"]): str(r["sha256"]) for r in rows}
 
     def list_all_notes_for_embedding(self) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:

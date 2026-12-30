@@ -10,11 +10,15 @@ from aim_md.markdown_index import MarkdownIndex
 
 
 OP_EXPR_RE = re.compile(r"^\s*(>=|<=|!=|==|=|>|<|contains)\s*(.+?)\s*$", re.IGNORECASE)
-DQL_CLAUSE_SPLIT_RE = re.compile(r"\b(FROM|WHERE|SORT|LIMIT)\b", re.IGNORECASE)
+DQL_KEYWORD_RE = re.compile(r"^(FROM|WHERE|SORT|LIMIT)\b", re.IGNORECASE)
 DQL_COND_RE = re.compile(
     r"^\s*([A-Za-z0-9_.\-]+)\s*(>=|<=|!=|==|=|>|<|contains)\s*(.+?)\s*$",
     re.IGNORECASE,
 )
+
+
+def _is_number_not_bool(val: Any) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool)
 
 
 def _coerce_scalar(raw: Any) -> Any:
@@ -53,7 +57,6 @@ def _resolve_field(note: dict[str, Any], field: str) -> Any:
     fm = note.get("frontmatter") or {}
     if key in fm:
         return fm[key]
-    # Case-insensitive frontmatter lookup
     key_low = key.lower()
     for fk, fv in fm.items():
         if str(fk).lower() == key_low:
@@ -73,14 +76,19 @@ def _compare_values(actual: Any, op: str, expected: Any) -> bool:
     if op_low in ("=", "=="):
         if isinstance(actual, list):
             return any(str(item).lower() == str(expected).lower() for item in actual)
-        if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
+        # CRITICAL (MD-014): Guard `bool` BEFORE `(int, float)` so `True != 1` and `False != 0`!
+        if isinstance(actual, bool) or isinstance(expected, bool):
+            if isinstance(actual, bool) and isinstance(expected, bool):
+                return actual is expected
+            return False
+        if _is_number_not_bool(actual) and _is_number_not_bool(expected):
             return float(actual) == float(expected)
         return str(actual).lower() == str(expected).lower() if actual is not None else expected is None
 
     if op_low == "!=":
         return not _compare_values(actual, "==", expected)
 
-    if actual is None or expected is None:
+    if actual is None or expected is None or isinstance(actual, bool) or isinstance(expected, bool):
         return False
 
     try:
@@ -113,7 +121,6 @@ def _matches_from_source(note: dict[str, Any], from_spec: str) -> bool:
     cleaned = from_spec.strip()
     if not cleaned or cleaned in ('""', "''", "/"):
         return True
-    # Support OR-separated sources in Dataview
     or_parts = [p.strip() for p in re.split(r"\bOR\b", cleaned, flags=re.IGNORECASE) if p.strip()]
     for part in or_parts:
         if part.startswith("#"):
@@ -129,6 +136,106 @@ def _matches_from_source(note: dict[str, Any], from_spec: str) -> bool:
             if not folder_target or path_low.startswith(f"{folder_target}/") or path_low == f"{folder_target}.md":
                 return True
     return False
+
+
+def _split_unquoted_and(where_str: str) -> list[str]:
+    """Splits a WHERE clause on top-level `AND` tokens while ignoring quoted string literals."""
+    pieces: list[str] = []
+    quote_ch: str | None = None
+    start = 0
+    i = 0
+    n = len(where_str)
+    while i < n:
+        ch = where_str[i]
+        if quote_ch is not None:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == quote_ch:
+                quote_ch = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote_ch = ch
+            i += 1
+            continue
+        if (i == 0 or where_str[i - 1].isspace()) and where_str[i : i + 3].upper() == "AND":
+            end_pos = i + 3
+            if end_pos == n or where_str[end_pos].isspace():
+                pieces.append(where_str[start:i])
+                start = end_pos
+                i = end_pos
+                continue
+        i += 1
+    pieces.append(where_str[start:])
+    return pieces
+
+
+def _split_dql_clauses_quote_safe(rest: str) -> tuple[str, dict[str, str]]:
+    """Splits Dataview `FROM`, `WHERE`, `SORT`, `LIMIT` clauses while ignoring keywords inside quotes."""
+    quote_ch: str | None = None
+    markers: list[tuple[int, int, str]] = []
+    i = 0
+    n = len(rest)
+    while i < n:
+        ch = rest[i]
+        if quote_ch is not None:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == quote_ch:
+                quote_ch = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote_ch = ch
+            i += 1
+            continue
+        if i == 0 or rest[i - 1].isspace():
+            m = DQL_KEYWORD_RE.match(rest[i:])
+            if m:
+                kw = m.group(1).upper()
+                kw_end = i + len(m.group(1))
+                if kw_end == n or rest[kw_end].isspace():
+                    markers.append((i, kw_end, kw))
+                    i = kw_end
+                    continue
+        i += 1
+
+    if not markers:
+        return rest.strip(), {}
+
+    select_part = rest[: markers[0][0]].strip()
+    clauses: dict[str, str] = {}
+    for idx, (_start_pos, kw_end, kw) in enumerate(markers):
+        next_start = markers[idx + 1][0] if idx + 1 < len(markers) else n
+        clauses[kw] = rest[kw_end:next_start].strip()
+    return select_part, clauses
+
+
+def _parse_positive_limit(raw_limit: Any) -> int:
+    if raw_limit is None or raw_limit == "":
+        return 100
+    if isinstance(raw_limit, bool):
+        raise ValueError(f"Invalid query limit: {raw_limit!r}")
+    try:
+        parsed = int(raw_limit)
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"Invalid query limit: {raw_limit!r}") from exc
+    if parsed < 1:
+        raise ValueError(f"Query limit must be >= 1, got {parsed}")
+    return min(500, parsed)
+
+
+def _total_order_present_sort_key(val: Any) -> tuple[int, Any]:
+    """Total-order sort key across bool, numeric, list, and string values (never raises TypeError)."""
+    if isinstance(val, bool):
+        return (0, 1 if val else 0)
+    if isinstance(val, (int, float)):
+        return (1, float(val))
+    if isinstance(val, list):
+        return (2, ", ".join(str(x).lower() for x in val))
+    return (2, str(val).lower())
 
 
 class QueryEngine:
@@ -156,7 +263,11 @@ class QueryEngine:
         return self._evaluate_spec(spec)
 
     def _parse_aim_yaml(self, text: str) -> dict[str, Any]:
-        loaded = yaml.safe_load(text)
+        try:
+            loaded = yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            raise ValueError(f"Invalid aim-query YAML syntax: {exc}") from exc
+
         if not isinstance(loaded, dict):
             raise ValueError("aim-query block must be a YAML mapping (e.g. `view: table`).")
 
@@ -201,7 +312,7 @@ class QueryEngine:
             sort_field = parts[0]
             sort_desc = len(parts) > 1 and parts[1].lower().startswith("desc")
 
-        limit = int(loaded.get("limit") or 100)
+        limit = _parse_positive_limit(loaded.get("limit"))
         task_status = str(loaded.get("status") or "").strip().lower()
 
         return {
@@ -212,7 +323,7 @@ class QueryEngine:
             "fields": fields,
             "sort_field": sort_field,
             "sort_desc": sort_desc,
-            "limit": max(1, min(500, limit)),
+            "limit": limit,
             "task_completed": (
                 False if task_status in ("open", "todo", "unchecked")
                 else (True if task_status in ("done", "completed", "checked") else None)
@@ -221,7 +332,7 @@ class QueryEngine:
 
     def _parse_where_string(self, where_str: str) -> list[tuple[str, str, Any]]:
         conds: list[tuple[str, str, Any]] = []
-        for piece in re.split(r"\bAND\b", where_str, flags=re.IGNORECASE):
+        for piece in _split_unquoted_and(where_str):
             token = piece.strip()
             if not token or token.lower() in ("!completed", "completed"):
                 continue
@@ -248,13 +359,7 @@ class QueryEngine:
         rest = head_m.group(2).strip()
         view = {"TABLE": "table", "LIST": "list", "TASK": "tasks"}[verb]
 
-        parts = DQL_CLAUSE_SPLIT_RE.split(rest)
-        select_part = parts[0].strip()
-        clauses: dict[str, str] = {}
-        for idx in range(1, len(parts) - 1, 2):
-            kw = parts[idx].upper()
-            val = parts[idx + 1].strip()
-            clauses[kw] = val
+        select_part, clauses = _split_dql_clauses_quote_safe(rest)
 
         fields: list[str] = ["title"]
         if verb == "TABLE" and select_part:
@@ -282,10 +387,8 @@ class QueryEngine:
 
         limit = 100
         if "LIMIT" in clauses:
-            try:
-                limit = int(clauses["LIMIT"].split()[0])
-            except ValueError:
-                limit = 100
+            tokens = clauses["LIMIT"].split()
+            limit = _parse_positive_limit(tokens[0] if tokens else "")
 
         return {
             "view": view,
@@ -295,7 +398,7 @@ class QueryEngine:
             "fields": fields,
             "sort_field": sort_field,
             "sort_desc": sort_desc,
-            "limit": max(1, min(500, limit)),
+            "limit": limit,
             "task_completed": task_completed,
         }
 
@@ -333,15 +436,19 @@ class QueryEngine:
 
         sort_field = spec.get("sort_field")
         if sort_field:
-            def _sort_key(n: dict[str, Any]) -> tuple[int, Any]:
-                val = _resolve_field(n, sort_field)
-                if val is None:
-                    return (1, "")
-                if isinstance(val, (int, float)):
-                    return (0, float(val))
-                return (0, str(val).lower())
-
-            matched_notes.sort(key=_sort_key, reverse=bool(spec.get("sort_desc")))
+            # Keep `None` values LAST in BOTH `ASC` and `DESC`, with total ordering across mixed types
+            present: list[dict[str, Any]] = []
+            missing: list[dict[str, Any]] = []
+            for n in matched_notes:
+                if _resolve_field(n, sort_field) is None:
+                    missing.append(n)
+                else:
+                    present.append(n)
+            present.sort(
+                key=lambda item: _total_order_present_sort_key(_resolve_field(item, sort_field)),
+                reverse=bool(spec.get("sort_desc")),
+            )
+            matched_notes = present + missing
 
         limited = matched_notes[: spec["limit"]]
         cols: list[str] = spec["fields"]

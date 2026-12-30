@@ -5,13 +5,30 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from aim_md.markdown_index import DUE_DATE_RE, FRONTMATTER_RE, INLINE_TAG_RE, MarkdownIndex
+from aim_md.markdown_index import (
+    DUE_DATE_RE,
+    FRONTMATTER_RE,
+    INLINE_TAG_RE,
+    MarkdownIndex,
+    is_commonmark_fence_close,
+    is_commonmark_fence_open,
+)
 from aim_md.vault_fs import VaultFS
 
 
 COLUMN_HEADING_RE = re.compile(r"^##[ \t]+(.+?)[ \t]*$")
-KANBAN_TASK_RE = re.compile(r"^([ \t]*[-*+][ \t]+\[)([ xX/\-])(\][ \t]+)(.+?)[ \t]*$")
+TOP_CARD_TASK_RE = re.compile(r"^([ \t]{0,1}[-*+][ \t]+\[)([ xX/\-])(\][ \t]+)(.+?)[ \t]*$")
 KANBAN_SETTINGS_RE = re.compile(r"^%%[ \t]*kanban:settings\b", re.IGNORECASE)
+
+
+def _detect_eol(content: str) -> str:
+    return "\r\n" if "\r\n" in content else "\n"
+
+
+def _join_preserving_eol(lines: list[str], original_content: str, force_trailing_newline: bool = False) -> str:
+    eol = _detect_eol(original_content)
+    has_trailing = force_trailing_newline or original_content.endswith(("\r\n", "\n"))
+    return eol.join(lines) + (eol if has_trailing else "")
 
 
 class KanbanEngine:
@@ -52,23 +69,43 @@ class KanbanEngine:
 
         columns: list[dict[str, Any]] = []
         current_col: dict[str, Any] | None = None
+        active_card: dict[str, Any] | None = None
         in_fence = False
+        fence_char = ""
+        fence_len = 0
 
         for idx0 in range(body_start_line - 1, len(scan_lines)):
             line_no = idx0 + 1
             line = scan_lines[idx0]
             trimmed = line.strip()
 
-            if KANBAN_SETTINGS_RE.match(trimmed):
+            if not in_fence and KANBAN_SETTINGS_RE.match(trimmed):
                 break
-            if trimmed.startswith(("```", "~~~")):
-                in_fence = not in_fence
-                continue
-            if in_fence:
+
+            if not in_fence:
+                opened = is_commonmark_fence_open(line)
+                if opened is not None:
+                    in_fence = True
+                    fence_char, fence_len = opened
+                    if active_card is not None and line.startswith(("  ", "\t")):
+                        active_card["end_line_number"] = line_no
+                        if current_col is not None:
+                            current_col["last_insert_line"] = line_no
+                    continue
+            else:
+                if active_card is not None and line.startswith(("  ", "\t")):
+                    active_card["end_line_number"] = line_no
+                    if current_col is not None:
+                        current_col["last_insert_line"] = line_no
+                if is_commonmark_fence_close(line, fence_char, fence_len):
+                    in_fence = False
+                    fence_char = ""
+                    fence_len = 0
                 continue
 
             col_m = COLUMN_HEADING_RE.match(line)
             if col_m:
+                active_card = None
                 current_col = {
                     "index": len(columns),
                     "title": col_m.group(1).strip(),
@@ -80,21 +117,29 @@ class KanbanEngine:
                 continue
 
             if current_col is not None:
-                task_m = KANBAN_TASK_RE.match(line)
+                task_m = TOP_CARD_TASK_RE.match(line)
                 if task_m:
                     state_ch = task_m.group(2)
                     card_text = task_m.group(4).strip()
                     due_m = DUE_DATE_RE.search(card_text)
                     tags = [m.group(1) for m in INLINE_TAG_RE.finditer(card_text)]
-                    current_col["cards"].append({
+                    active_card = {
                         "line_number": line_no,
+                        "end_line_number": line_no,
                         "checked": state_ch.lower() == "x",
                         "status": state_ch,
                         "text": card_text,
                         "tags": tags,
                         "due_date": due_m.group(1) if due_m else None,
-                    })
+                    }
+                    current_col["cards"].append(active_card)
                     current_col["last_insert_line"] = line_no
+                elif active_card is not None and trimmed != "" and line.startswith(("  ", "\t")):
+                    # Indented sub-bullet or continuation note stays attached to its parent Kanban card!
+                    active_card["end_line_number"] = line_no
+                    current_col["last_insert_line"] = line_no
+                elif trimmed != "":
+                    active_card = None
 
         return columns
 
@@ -122,7 +167,7 @@ class KanbanEngine:
             mark = "x" if checked else " "
             lines.insert(insert_after_idx0 + 1, f"- [{mark}] {clean_text}")
 
-            new_content = "\n".join(lines) + ("\n" if doc.content.endswith("\n") else "")
+            new_content = _join_preserving_eol(lines, doc.content)
             self.fs.write_note(
                 doc.path,
                 new_content,
@@ -141,14 +186,25 @@ class KanbanEngine:
     ) -> dict[str, Any]:
         with self.fs.write_lock():
             doc = self.fs.read_note(rel_path)
+            initial_columns = self._parse_columns(doc.content)
+            located_card: dict[str, Any] | None = None
+            for col in initial_columns:
+                for c in col["cards"]:
+                    if c["line_number"] == card_line_number:
+                        located_card = c
+                        break
+                if located_card is not None:
+                    break
+
             lines = doc.content.splitlines()
             src_idx0 = card_line_number - 1
-            if src_idx0 < 0 or src_idx0 >= len(lines):
-                raise ValueError(f"Card line {card_line_number} out of range.")
-            if not KANBAN_TASK_RE.match(lines[src_idx0]):
+            if src_idx0 < 0 or src_idx0 >= len(lines) or located_card is None:
                 raise ValueError(f"Line {card_line_number} is not a Kanban task card.")
 
-            card_raw_line = lines.pop(src_idx0)
+            end_idx0 = located_card["end_line_number"] - 1
+            card_block_lines = lines[src_idx0 : end_idx0 + 1]
+            del lines[src_idx0 : end_idx0 + 1]
+
             interim_content = "\n".join(lines) + "\n"
             columns = self._parse_columns(interim_content)
             if target_column_index < 0 or target_column_index >= len(columns):
@@ -159,13 +215,13 @@ class KanbanEngine:
             if not cards:
                 insert_idx0 = target_col["heading_line"]  # right after `## Heading`
             elif target_position is None or target_position >= len(cards):
-                insert_idx0 = cards[-1]["line_number"]
+                insert_idx0 = cards[-1]["end_line_number"]
             else:
                 pos = max(0, target_position)
                 insert_idx0 = cards[pos]["line_number"] - 1
 
-            lines.insert(insert_idx0, card_raw_line)
-            new_content = "\n".join(lines) + ("\n" if doc.content.endswith("\n") else "")
+            lines[insert_idx0:insert_idx0] = card_block_lines
+            new_content = _join_preserving_eol(lines, doc.content)
             self.fs.write_note(
                 doc.path,
                 new_content,
@@ -186,6 +242,7 @@ class KanbanEngine:
 
         with self.fs.write_lock():
             doc = self.fs.read_note(rel_path)
+            eol = _detect_eol(doc.content)
             lines = doc.content.splitlines()
             settings_idx0 = next(
                 (i for i, ln in enumerate(lines) if KANBAN_SETTINGS_RE.match(ln.strip())),
@@ -197,7 +254,7 @@ class KanbanEngine:
             else:
                 lines.extend(block)
 
-            new_content = "\n".join(lines).rstrip() + "\n"
+            new_content = eol.join(lines).rstrip() + eol
             self.fs.write_note(
                 doc.path,
                 new_content,

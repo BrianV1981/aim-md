@@ -15,12 +15,12 @@ import threading
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
-from typing import Any
-from urllib.parse import urlsplit
+from typing import Any, Iterator
+from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -29,8 +29,8 @@ from aim_md.ai_assistant import AiVaultAssistant
 from aim_md.calendar_engine import CalendarEngine
 from aim_md.crypto_aimenc1 import AIMENC1Error, MAX_UNTRUSTED_PBKDF2_ITERATIONS, decrypt_bytes, encrypt_bytes
 from aim_md.kanban_engine import KanbanEngine
-from aim_md.markdown_index import MarkdownIndex
-from aim_md.media_bridge import MediaBridge
+from aim_md.markdown_index import MarkdownIndex, compute_fenced_line_numbers
+from aim_md.media_bridge import STREAM_CHUNK_BYTES, MediaBridge
 from aim_md.publish_engine import PublishEngine
 from aim_md.query_engine import QueryEngine
 from aim_md.semantic_search import EmbedFn, SemanticSearchEngine
@@ -252,9 +252,11 @@ class VaultRuntime:
                 self.index.sync_vault()
             elif event_type == "deleted":
                 self.index.remove_file(rel_path)
+                self.semantic.remove_note(rel_path)
             else:
                 if not self.fs.is_recent_self_write(rel_path):
                     self.index.index_file(rel_path)
+                    self.semantic.upsert_note(rel_path)
         except Exception as exc:
             logger.warning("Watchdog index sync failed for %s (%s): %s", rel_path, event_type, exc)
 
@@ -624,6 +626,7 @@ def create_app(
         except Exception as exc:
             raise _translate_vault_error(exc) from exc
         rt.index.index_file(doc.path)
+        rt.semantic.upsert_note(doc.path)
         meta = rt.index.get_note_metadata(doc.path) or {"title": Path(doc.path).stem, "frontmatter": {}, "tags": []}
         outline = rt.index.get_outline(doc.path)
         response.headers["ETag"] = f'"{doc.etag}"'
@@ -660,6 +663,7 @@ def create_app(
         except Exception as exc:
             raise _translate_vault_error(exc) from exc
         rt.index.remove_file(canonical_deleted)
+        rt.semantic.remove_note(canonical_deleted)
         return {"deleted": canonical_deleted}
 
     @app.post("/api/vaults/{vault_id}/notes/toggle-task")
@@ -676,6 +680,11 @@ def create_app(
             idx_line = req.line_number - 1
             if idx_line < 0 or idx_line >= len(lines):
                 raise HTTPException(status_code=400, detail=f"Line {req.line_number} out of range")
+            if req.line_number in compute_fenced_line_numbers(doc.content):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Line {req.line_number} is inside a fenced code block and cannot be toggled",
+                )
 
             raw_line = lines[idx_line]
             line_ending = "\r\n" if raw_line.endswith("\r\n") else ("\n" if raw_line.endswith("\n") else "")
@@ -779,9 +788,9 @@ def create_app(
         rt = get_runtime(vault_id)
         try:
             target_date = rt.calendar.parse_date(req.date) if req.date else date.today()
+            rendered = rt.calendar.expand_template(req.template, target_date=target_date, title=req.title)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        rendered = rt.calendar.expand_template(req.template, target_date=target_date, title=req.title)
         return {"rendered": rendered}
 
     @app.get("/api/vaults/{vault_id}/search")
@@ -883,11 +892,14 @@ def create_app(
         rt = get_runtime(vault_id)
         try:
             info = rt.media.inspect_media(path, source_note_path=source_note)
-            info["stream_url"] = f"/api/vaults/{vault_id}/media/raw?path={info['path']}"
+            encoded_vid = quote(vault_id, safe="")
+            encoded_main_path = quote(str(info["path"]), safe="/")
+            info["stream_url"] = f"/api/vaults/{encoded_vid}/media/raw?path={encoded_main_path}"
             if info.get("sidecar") and info["sidecar"].get("bookmarks"):
                 for bm in info["sidecar"]["bookmarks"]:
                     if bm.get("photo_path"):
-                        bm["photo_url"] = f"/api/vaults/{vault_id}/media/raw?path={bm['photo_path']}"
+                        encoded_photo = quote(str(bm["photo_path"]), safe="/")
+                        bm["photo_url"] = f"/api/vaults/{encoded_vid}/media/raw?path={encoded_photo}"
                     else:
                         bm["photo_url"] = None
             return info
@@ -895,6 +907,17 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
             raise _translate_vault_error(exc) from exc
+
+    def _iter_file_chunks(abs_path: Path, start: int, length: int) -> Iterator[bytes]:
+        remaining = length
+        with open(abs_path, "rb") as fh:
+            fh.seek(start)
+            while remaining > 0:
+                block = fh.read(min(STREAM_CHUNK_BYTES, remaining))
+                if not block:
+                    break
+                remaining -= len(block)
+                yield block
 
     @app.get("/api/vaults/{vault_id}/media/raw")
     def stream_vault_media(
@@ -918,44 +941,63 @@ def create_app(
             "Cache-Control": "private, max-age=60",
         }
 
-        if range_header and range_header.strip().lower().startswith("bytes="):
-            range_spec = range_header.strip()[6:].split(",")[0].strip()
-            if "-" in range_spec:
-                start_s, end_s = range_spec.split("-", 1)
-                try:
-                    if start_s == "":
-                        suffix_len = int(end_s)
-                        start = max(0, total_size - suffix_len)
-                        end = total_size - 1
-                    else:
-                        start = int(start_s)
-                        end = int(end_s) if end_s else total_size - 1
-                except ValueError:
-                    start, end = 0, total_size - 1
-
-                if total_size == 0 or start >= total_size or start < 0 or end < start:
-                    return Response(
-                        status_code=416,
-                        headers={**base_headers, "Content-Range": f"bytes */{total_size}"},
-                    )
-                end = min(end, total_size - 1)
-                chunk_len = end - start + 1
-                with open(abs_path, "rb") as fh:
-                    fh.seek(start)
-                    chunk = fh.read(chunk_len)
+        if range_header is not None and range_header.strip() != "":
+            cleaned_hdr = range_header.strip()
+            if not cleaned_hdr.lower().startswith("bytes="):
                 return Response(
-                    content=chunk,
-                    status_code=206,
-                    media_type=mime_type,
-                    headers={
-                        **base_headers,
-                        "Content-Range": f"bytes {start}-{end}/{total_size}",
-                        "Content-Length": str(len(chunk)),
-                    },
+                    status_code=416,
+                    headers={**base_headers, "Content-Range": f"bytes */{total_size}"},
+                )
+            range_spec = cleaned_hdr[6:].split(",")[0].strip()
+            if "-" not in range_spec:
+                return Response(
+                    status_code=416,
+                    headers={**base_headers, "Content-Range": f"bytes */{total_size}"},
+                )
+            start_s, end_s = range_spec.split("-", 1)
+            start_s = start_s.strip()
+            end_s = end_s.strip()
+            if start_s == "" and end_s == "":
+                return Response(
+                    status_code=416,
+                    headers={**base_headers, "Content-Range": f"bytes */{total_size}"},
+                )
+            try:
+                if start_s == "":
+                    suffix_len = int(end_s)
+                    if suffix_len <= 0:
+                        raise ValueError("Invalid suffix length")
+                    start = max(0, total_size - suffix_len)
+                    end = total_size - 1
+                else:
+                    start = int(start_s)
+                    end = int(end_s) if end_s != "" else total_size - 1
+            except ValueError:
+                return Response(
+                    status_code=416,
+                    headers={**base_headers, "Content-Range": f"bytes */{total_size}"},
                 )
 
-        return Response(
-            content=abs_path.read_bytes(),
+            if total_size == 0 or start >= total_size or start < 0 or end < start:
+                return Response(
+                    status_code=416,
+                    headers={**base_headers, "Content-Range": f"bytes */{total_size}"},
+                )
+            end = min(end, total_size - 1)
+            chunk_len = end - start + 1
+            return StreamingResponse(
+                _iter_file_chunks(abs_path, start, chunk_len),
+                status_code=206,
+                media_type=mime_type,
+                headers={
+                    **base_headers,
+                    "Content-Range": f"bytes {start}-{end}/{total_size}",
+                    "Content-Length": str(chunk_len),
+                },
+            )
+
+        return StreamingResponse(
+            _iter_file_chunks(abs_path, 0, total_size),
             status_code=200,
             media_type=mime_type,
             headers={**base_headers, "Content-Length": str(total_size)},

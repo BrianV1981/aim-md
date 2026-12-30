@@ -13,6 +13,45 @@ from aim_md.vault_fs import ConcurrencyConflictError, NoteDocument, NoteNotFound
 
 DAILY_FILENAME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.md$")
 CUSTOM_DATE_FMT_RE = re.compile(r"\{\{date:([^}]+)\}\}")
+STRFTIME_DIRECTIVE_RE = re.compile(r"%([-_#]?[A-Za-z%]|.)?")
+VALID_STD_STRFTIME_CODES = frozenset({
+    "%", "a", "A", "w", "d", "b", "B", "m", "y", "Y",
+    "H", "I", "p", "M", "S", "f", "z", "Z", "j", "U",
+    "W", "c", "x", "X", "G", "u", "V",
+})
+
+
+def _format_portable_strftime(dt: datetime, fmt: str) -> str:
+    """Cross-platform strftime supporting `%-d`/`%#d` while rejecting invalid directives on both Linux & Windows."""
+    nopad_map = {
+        "d": str(dt.day),
+        "m": str(dt.month),
+        "y": str(dt.year % 100),
+        "H": str(dt.hour),
+        "I": str((dt.hour % 12) or 12),
+        "M": str(dt.minute),
+        "S": str(dt.second),
+        "j": str(int(dt.strftime("%j"))),
+    }
+
+    def _replace_spec(match: re.Match[str]) -> str:
+        spec = match.group(1)
+        if not spec:
+            raise ValueError(f"Trailing '%' in date format: {fmt!r}")
+        if spec == "%":
+            return "%"
+        if len(spec) == 2 and spec[0] in ("-", "#", "_"):
+            code = spec[1]
+            if code in nopad_map:
+                if spec[0] == "_":
+                    return nopad_map[code].rjust(2, " ")
+                return nopad_map[code]
+            raise ValueError(f"Unsupported modified strftime directive '%{spec}' in {fmt!r}")
+        if spec not in VALID_STD_STRFTIME_CODES:
+            raise ValueError(f"Unsupported strftime directive '%{spec}' in {fmt!r}")
+        return dt.strftime(f"%{spec}")
+
+    return STRFTIME_DIRECTIVE_RE.sub(_replace_spec, fmt)
 
 DEFAULT_DAILY_TEMPLATE = """---
 date: {{date}}
@@ -84,27 +123,35 @@ class CalendarEngine:
         now: datetime | None = None,
     ) -> str:
         clock = now or datetime.now()
+        combined_dt = datetime(
+            target_date.year,
+            target_date.month,
+            target_date.day,
+            clock.hour,
+            clock.minute,
+            clock.second,
+        )
         resolved_title = title or target_date.isoformat()
         weekday_name = target_date.strftime("%A")
 
+        # 1. Expand `{{date:FMT}}` first (using portable validator) BEFORE substituting `{{title}}`!
+        rendered = CUSTOM_DATE_FMT_RE.sub(
+            lambda m: _format_portable_strftime(combined_dt, m.group(1)),
+            template_text,
+        )
+
+        # 2. Single-pass token replacement so user-supplied `{{title}}` cannot inject template tokens
         replacements = {
             "{{date}}": target_date.isoformat(),
             "{{time}}": clock.strftime("%H:%M"),
             "{{weekday}}": weekday_name,
-            "{{title}}": resolved_title,
             "{{year}}": f"{target_date.year:04d}",
             "{{month}}": f"{target_date.month:02d}",
             "{{day}}": f"{target_date.day:02d}",
+            "{{title}}": resolved_title,
         }
-        rendered = template_text
-        for token, val in replacements.items():
-            rendered = rendered.replace(token, val)
-
-        rendered = CUSTOM_DATE_FMT_RE.sub(
-            lambda m: target_date.strftime(m.group(1)),
-            rendered,
-        )
-        return rendered
+        token_re = re.compile("|".join(re.escape(k) for k in replacements))
+        return token_re.sub(lambda m: replacements[m.group(0)], rendered)
 
     def load_daily_template(self) -> str:
         candidates: list[str] = []
@@ -174,11 +221,15 @@ class CalendarEngine:
             m = DAILY_FILENAME_RE.match(fname)
             if not m:
                 continue
+            is_configured_daily = bool(self.daily_folder and rel == f"{self.daily_folder}/{fname}")
+            is_flat_root_daily = rel == fname
+            if not (is_configured_daily or is_flat_root_daily):
+                continue
             date_iso = m.group(1)
             if not date_iso.startswith(prefix_ym):
                 continue
             # Prefer configured daily_folder path if both exist
-            if date_iso in day_entries and self.daily_folder and not rel.startswith(f"{self.daily_folder}/"):
+            if date_iso in day_entries and not is_configured_daily:
                 continue
 
             outline = self.index.get_outline(rel)

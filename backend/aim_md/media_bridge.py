@@ -33,6 +33,18 @@ IMAGE_MIME_BY_EXT: dict[str, str] = {
 }
 
 ALL_MEDIA_MIMES: dict[str, str] = {**AUDIO_MIME_BY_EXT, **IMAGE_MIME_BY_EXT}
+STREAM_CHUNK_BYTES = 65_536
+
+
+def _sha256_file_chunked(path: Path, chunk_size: int = STREAM_CHUNK_BYTES) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            block = fh.read(chunk_size)
+            if not block:
+                break
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def format_offset_timestamp(offset_ms: int) -> str:
@@ -161,7 +173,7 @@ class MediaBridge:
         expected_sha = str(raw.get("sha256") or "").strip().lower()
         integrity_verified: bool | None = None
         if len(expected_sha) == 64 and expected_sha != "0" * 64:
-            actual_sha = hashlib.sha256(audio_abs_path.read_bytes()).hexdigest()
+            actual_sha = _sha256_file_chunked(audio_abs_path)
             integrity_verified = actual_sha == expected_sha
 
         # Location pill (`RecordingLocation` in SidecarMetadataModels.kt)
