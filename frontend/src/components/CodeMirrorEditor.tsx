@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from "react";
-import { Compartment, EditorState, RangeSetBuilder } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, RangeSetBuilder } from "@codemirror/state";
 import {
   Decoration,
   DecorationSet,
@@ -16,6 +16,8 @@ import { languages } from "@codemirror/language-data";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { searchKeymap } from "@codemirror/search";
 import { tags as lezerTags } from "@lezer/highlight";
+
+const ExternalSyncAnnotation = Annotation.define<boolean>();
 
 class TaskCheckboxWidget extends WidgetType {
   readonly checked: boolean;
@@ -309,7 +311,7 @@ export const CodeMirrorEditor: React.FC<{
           },
         }),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
+          if (update.docChanged && !update.transactions.some((tr) => tr.annotation(ExternalSyncAnnotation))) {
             callbacksRef.current.onChange(update.state.doc.toString());
           }
         }),
@@ -330,16 +332,49 @@ export const CodeMirrorEditor: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notePath]);
 
-  // Keep external disk reloads in sync without clobbering active typing
+  // Keep external disk reloads in sync while preserving cursor/selection via minimal diff
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     const current = view.state.doc.toString();
-    if (current !== value) {
-      view.dispatch({
-        changes: { from: 0, to: current.length, insert: value },
-      });
+    if (current === value) return;
+
+    let prefix = 0;
+    const minLen = Math.min(current.length, value.length);
+    while (prefix < minLen && current.charCodeAt(prefix) === value.charCodeAt(prefix)) {
+      prefix++;
     }
+    let suffix = 0;
+    while (
+      suffix < minLen - prefix &&
+      current.charCodeAt(current.length - 1 - suffix) === value.charCodeAt(value.length - 1 - suffix)
+    ) {
+      suffix++;
+    }
+
+    const prevSel = view.state.selection.main;
+    const clampPos = (pos: number): number => {
+      if (pos <= prefix) return pos;
+      const oldChangedEnd = current.length - suffix;
+      const newChangedEnd = value.length - suffix;
+      if (pos >= oldChangedEnd) {
+        return Math.max(0, Math.min(value.length, newChangedEnd + (pos - oldChangedEnd)));
+      }
+      return Math.max(0, Math.min(value.length, pos));
+    };
+
+    view.dispatch({
+      changes: {
+        from: prefix,
+        to: current.length - suffix,
+        insert: value.slice(prefix, value.length - suffix),
+      },
+      selection: {
+        anchor: clampPos(prevSel.anchor),
+        head: clampPos(prevSel.head),
+      },
+      annotations: ExternalSyncAnnotation.of(true),
+    });
   }, [value]);
 
   useEffect(() => {

@@ -260,6 +260,12 @@ body,
   display: inline-block;
 }
 
+.aim-status-dot.disconnected {
+  background: var(--aim-text-muted, #64748b);
+  box-shadow: none;
+  opacity: 0.55;
+}
+
 .aim-pulse {
   box-shadow: 0 0 8px var(--aim-online);
   animation: aimPulse 1.8s infinite ease-in-out;

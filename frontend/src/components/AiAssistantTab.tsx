@@ -11,6 +11,7 @@ export const AiAssistantTab: React.FC<{
   onOpenNote: (path: string) => void;
   onAppendTasksToNote: (tasks: string[]) => Promise<void>;
   onNoteMutated: () => Promise<void>;
+  onFlushBeforeMutate?: () => Promise<string | null>;
 }> = ({
   vaultId,
   activeNotePath,
@@ -19,6 +20,7 @@ export const AiAssistantTab: React.FC<{
   onOpenNote,
   onAppendTasksToNote,
   onNoteMutated,
+  onFlushBeforeMutate,
 }) => {
   const [cfg, setCfg] = useState<AiAssistantConfig>({
     provider: "ollama",
@@ -93,10 +95,11 @@ export const AiAssistantTab: React.FC<{
     if (!activeNotePath || readOnly || suggestions.length === 0) return;
     setBusy(true);
     try {
+      const flushedEtag = onFlushBeforeMutate ? await onFlushBeforeMutate() : null;
       await aimApi.aiApplyLinks(vaultId, {
         path: activeNotePath,
         target_paths: suggestions.map((s) => s.target_path),
-        expected_etag: activeNoteEtag ?? undefined,
+        expected_etag: flushedEtag ?? activeNoteEtag ?? undefined,
       });
       setSuggestions([]);
       await onNoteMutated();

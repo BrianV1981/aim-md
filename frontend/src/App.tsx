@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import {
   aimApi,
+  ApiHttpError,
   BacklinksResponse,
   buildVaultWsUrl,
   CalendarMonthResponse,
@@ -121,8 +122,9 @@ export const App: React.FC = () => {
   const [activeNote, setActiveNote] = useState<NotePayload | null>(null);
   const [draftContent, setDraftContent] = useState("");
   const [saveState, setSaveState] = useState<
-    "saved" | "dirty" | "saving" | "conflict" | "readonly" | "offline"
+    "saved" | "dirty" | "saving" | "conflict" | "readonly" | "offline" | "error"
   >("saved");
+  const [saveErrorDetail, setSaveErrorDetail] = useState<string | null>(null);
   const [offlineDrafts, setOfflineDrafts] = useState<OfflineDraftEntry[]>([]);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
@@ -160,10 +162,33 @@ export const App: React.FC = () => {
   const [wsConnected, setWsConnected] = useState(false);
 
   const latestEtagRef = useRef<string | null>(null);
+  const activeVaultIdRef = useRef<string | null>(null);
+  const activeNoteRef = useRef<NotePayload | null>(null);
+  const draftContentRef = useRef<string>("");
+  const saveStateRef = useRef<
+    "saved" | "dirty" | "saving" | "conflict" | "readonly" | "offline" | "error"
+  >("saved");
+  const debounceTimerRef = useRef<number | null>(null);
+  const inFlightSavesRef = useRef<Map<string, Promise<NotePayload | null>>>(new Map());
+  const notePersistedRef = useRef<Map<string, { etag: string | null; content: string }>>(new Map());
+  const offlineFlushLockRef = useRef<boolean>(false);
+
   const activeVault = useMemo(
     () => vaults.find((v) => v.id === activeVaultId) ?? null,
     [vaults, activeVaultId]
   );
+  const activeVaultReadOnlyRef = useRef<boolean>(false);
+
+  activeVaultIdRef.current = activeVaultId;
+  activeNoteRef.current = activeNote;
+  draftContentRef.current = draftContent;
+  saveStateRef.current = saveState;
+  activeVaultReadOnlyRef.current = Boolean(activeVault?.read_only);
+
+  const handleDraftChange = useCallback((nextValue: string) => {
+    draftContentRef.current = nextValue;
+    setDraftContent(nextValue);
+  }, []);
 
   useEffect(() => {
     applyAimTheme(themeKey);
@@ -178,26 +203,222 @@ export const App: React.FC = () => {
         aimApi.getCalendarMonth(vaultId, calYear, calMonth),
         aimApi.getGraph(vaultId, graphLocalMode && centerNotePath ? centerNotePath : undefined, 2),
       ]);
-      setTree(treeRes.tree);
-      setAllFiles(treeRes.files);
-      setTags(tagRes.tags);
-      setVaultTasks(taskRes.tasks);
-      setCalData(calRes);
-      setGraph(graphRes);
+      if (activeVaultIdRef.current === vaultId) {
+        setTree(treeRes.tree);
+        setAllFiles(treeRes.files);
+        setTags(tagRes.tags);
+        setVaultTasks(taskRes.tasks);
+        setCalData(calRes);
+        setGraph(graphRes);
+      }
       return treeRes.files;
     },
     [calYear, calMonth, graphLocalMode]
   );
 
+  const refreshVaultSidebarsRef = useRef(refreshVaultSidebars);
+  refreshVaultSidebarsRef.current = refreshVaultSidebars;
+  const graphLocalModeRef = useRef(graphLocalMode);
+  graphLocalModeRef.current = graphLocalMode;
+
+  const saveSnapshot = useCallback(
+    (snapshot: {
+      vaultId: string;
+      path: string;
+      content: string;
+      expectedEtag: string | null;
+      baseContent: string;
+      readOnly: boolean;
+    }): Promise<NotePayload | null> => {
+      if (snapshot.readOnly) return Promise.resolve(null);
+      const noteKey = `${snapshot.vaultId}::${snapshot.path}`;
+      const prevChain = inFlightSavesRef.current.get(noteKey) ?? Promise.resolve(null);
+
+      const nextChain = prevChain
+        .catch(() => null)
+        .then(async (): Promise<NotePayload | null> => {
+          const persisted = notePersistedRef.current.get(noteKey);
+          const effectiveEtag = persisted ? persisted.etag : snapshot.expectedEtag;
+          const effectiveBase = persisted ? persisted.content : snapshot.baseContent;
+          const isCurrentNote = () =>
+            activeVaultIdRef.current === snapshot.vaultId &&
+            activeNoteRef.current?.path === snapshot.path;
+
+          if (snapshot.content === effectiveBase) {
+            if (isCurrentNote() && saveStateRef.current === "dirty") {
+              setSaveState("saved");
+            }
+            return null;
+          }
+
+          if (typeof navigator !== "undefined" && navigator.onLine === false) {
+            await enqueueOfflineDraft({
+              vaultId: snapshot.vaultId,
+              path: snapshot.path,
+              draftContent: snapshot.content,
+              baseEtag: effectiveEtag,
+              baseContent: effectiveBase,
+            });
+            if (activeVaultIdRef.current === snapshot.vaultId) {
+              setOfflineDrafts(await listOfflineDrafts(snapshot.vaultId));
+            }
+            if (isCurrentNote()) {
+              setSaveState("offline");
+            }
+            return null;
+          }
+
+          if (isCurrentNote()) {
+            setSaveState("saving");
+            setSaveErrorDetail(null);
+          }
+
+          try {
+            const updated = await aimApi.writeNote(snapshot.vaultId, {
+              path: snapshot.path,
+              content: snapshot.content,
+              expected_etag: effectiveEtag,
+            });
+            notePersistedRef.current.set(noteKey, {
+              etag: updated.etag,
+              content: updated.content,
+            });
+            await removeOfflineDraft(snapshot.vaultId, updated.path);
+            if (activeVaultIdRef.current === snapshot.vaultId) {
+              setOfflineDrafts(await listOfflineDrafts(snapshot.vaultId));
+            }
+
+            // CRITICAL (MD-003): Only apply response to active editor state if user is STILL on this exact note!
+            if (isCurrentNote()) {
+              latestEtagRef.current = updated.etag;
+              activeNoteRef.current = updated;
+              setActiveNote(updated);
+              setConflictData(null);
+              setSaveErrorDetail(null);
+              if (draftContentRef.current === updated.content) {
+                setSaveState("saved");
+              } else {
+                setSaveState("dirty");
+              }
+              Promise.all([
+                aimApi.getBacklinks(snapshot.vaultId, updated.path),
+                aimApi.getGraph(
+                  snapshot.vaultId,
+                  graphLocalModeRef.current ? updated.path : undefined,
+                  2
+                ),
+                aimApi.getTasks(snapshot.vaultId),
+              ])
+                .then(([bl, gr, tasksRes]) => {
+                  if (isCurrentNote()) {
+                    setBacklinks(bl);
+                    setGraph(gr);
+                    setVaultTasks(tasksRes.tasks);
+                  }
+                })
+                .catch(() => {});
+            }
+            return updated;
+          } catch (err) {
+            if (err instanceof ConflictHttpError) {
+              if (isCurrentNote()) {
+                setSaveState("conflict");
+                setConflictData({
+                  serverEtag: err.currentEtag,
+                  serverContent: err.currentContent,
+                });
+              }
+            } else if (err instanceof ApiHttpError) {
+              // CRITICAL (MD-004): HTTP 4xx/5xx server errors surface `"error"` state and NEVER poison offlineQueue!
+              if (isCurrentNote()) {
+                setSaveState("error");
+                setSaveErrorDetail(err.detail);
+              }
+            } else {
+              // Genuine network failure / offline PWA: preserve original ancestor baseEtag & baseContent!
+              await enqueueOfflineDraft({
+                vaultId: snapshot.vaultId,
+                path: snapshot.path,
+                draftContent: snapshot.content,
+                baseEtag: effectiveEtag,
+                baseContent: effectiveBase,
+              });
+              if (activeVaultIdRef.current === snapshot.vaultId) {
+                setOfflineDrafts(await listOfflineDrafts(snapshot.vaultId));
+              }
+              if (isCurrentNote()) {
+                setSaveState("offline");
+              }
+            }
+            return null;
+          }
+        });
+
+      const tracked = nextChain.finally(() => {
+        if (inFlightSavesRef.current.get(noteKey) === tracked) {
+          inFlightSavesRef.current.delete(noteKey);
+        }
+      });
+      inFlightSavesRef.current.set(noteKey, tracked);
+      return tracked;
+    },
+    []
+  );
+
+  const flushCurrentDirtyDraft = useCallback(async (): Promise<NotePayload | null> => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const vid = activeVaultIdRef.current;
+    const note = activeNoteRef.current;
+    if (!vid || !note || activeVaultReadOnlyRef.current) return null;
+    const noteKey = `${vid}::${note.path}`;
+    const persisted = notePersistedRef.current.get(noteKey);
+    const baseContent = persisted ? persisted.content : note.content;
+    const baseEtag = persisted ? persisted.etag : latestEtagRef.current;
+    const currentDraft = draftContentRef.current;
+    if (currentDraft === baseContent) {
+      const pending = inFlightSavesRef.current.get(noteKey);
+      return pending ? await pending : note;
+    }
+    return await saveSnapshot({
+      vaultId: vid,
+      path: note.path,
+      content: currentDraft,
+      expectedEtag: baseEtag,
+      baseContent,
+      readOnly: activeVaultReadOnlyRef.current,
+    });
+  }, [saveSnapshot]);
+
   const openNote = useCallback(
-    async (path: string, vaultIdOverride?: string) => {
-      const vid = vaultIdOverride ?? activeVaultId;
+    async (path: string, vaultIdOverride?: string, options?: { skipFlush?: boolean }) => {
+      const vid = vaultIdOverride ?? activeVaultIdRef.current;
       if (!vid) return;
+
+      // Flush any unsaved dirty keystrokes on the outgoing note before switching!
+      if (!options?.skipFlush) {
+        await flushCurrentDirtyDraft();
+      }
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+
       const note = await aimApi.readNote(vid, path);
+      notePersistedRef.current.set(`${vid}::${note.path}`, {
+        etag: note.etag,
+        content: note.content,
+      });
+      activeNoteRef.current = note;
+      draftContentRef.current = note.content;
+      latestEtagRef.current = note.etag;
       setActiveNote(note);
       setDraftContent(note.content);
-      latestEtagRef.current = note.etag;
       setConflictData(null);
+      setSaveErrorDetail(null);
+
       const isKanbanFm = Boolean(note.frontmatter?.["kanban"] || note.frontmatter?.["kanban-plugin"]);
       if (isKanbanFm) {
         setEditorMode("kanban");
@@ -209,12 +430,14 @@ export const App: React.FC = () => {
 
       const [bl, gr] = await Promise.all([
         aimApi.getBacklinks(vid, note.path),
-        aimApi.getGraph(vid, graphLocalMode ? note.path : undefined, 2),
+        aimApi.getGraph(vid, graphLocalModeRef.current ? note.path : undefined, 2),
       ]);
-      setBacklinks(bl);
-      setGraph(gr);
+      if (activeVaultIdRef.current === vid && activeNoteRef.current?.path === note.path) {
+        setBacklinks(bl);
+        setGraph(gr);
+      }
     },
-    [activeVaultId, vaults, graphLocalMode]
+    [vaults, flushCurrentDirtyDraft]
   );
 
   // Initial vault discovery
@@ -242,8 +465,10 @@ export const App: React.FC = () => {
           const preferred =
             files.find((f) => /^(index|home|readme|welcome)\.md$/i.test(f.split("/").pop() || "")) ||
             files[0];
-          await openNote(preferred, activeVaultId);
+          await openNote(preferred, activeVaultId, { skipFlush: true });
         } else {
+          activeNoteRef.current = null;
+          draftContentRef.current = "";
           setActiveNote(null);
           setDraftContent("");
         }
@@ -272,116 +497,247 @@ export const App: React.FC = () => {
       .catch(() => {});
   }, [activeVaultId, graphLocalMode, activeNote]);
 
-  // Live WebSocket filesystem event stream
+  // Live WebSocket filesystem event stream (depends ONLY on activeVaultId with exponential reconnect backoff)
   useEffect(() => {
     if (!activeVaultId || typeof WebSocket === "undefined") return;
+    let disposed = false;
     let ws: WebSocket | null = null;
-    try {
-      ws = new WebSocket(buildVaultWsUrl(activeVaultId));
-      ws.onopen = () => setWsConnected(true);
-      ws.onclose = () => setWsConnected(false);
-      ws.onerror = () => setWsConnected(false);
-      ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data);
-          if (msg.type === "vault_change") {
-            refreshVaultSidebars(activeVaultId, activeNote?.path);
+    let retryTimer: number | null = null;
+    let retryDelayMs = 500;
+
+    const connect = () => {
+      if (disposed) return;
+      try {
+        ws = new WebSocket(buildVaultWsUrl(activeVaultId));
+        ws.onopen = () => {
+          if (disposed) return;
+          retryDelayMs = 500;
+          setWsConnected(true);
+        };
+        ws.onclose = () => {
+          setWsConnected(false);
+          if (!disposed) {
+            retryTimer = window.setTimeout(connect, retryDelayMs);
+            retryDelayMs = Math.min(8000, retryDelayMs * 2);
           }
-        } catch {
-          // ignore
-        }
-      };
-    } catch {
-      setWsConnected(false);
-    }
+        };
+        ws.onerror = () => {
+          setWsConnected(false);
+        };
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === "vault_change") {
+              refreshVaultSidebarsRef.current(activeVaultId, activeNoteRef.current?.path).catch(() => {});
+              const curNote = activeNoteRef.current;
+              if (msg.path && curNote && msg.path === curNote.path && msg.event !== "deleted") {
+                const noteKey = `${activeVaultId}::${curNote.path}`;
+                if (!inFlightSavesRef.current.has(noteKey)) {
+                  aimApi
+                    .readNote(activeVaultId, curNote.path)
+                    .then((diskNote) => {
+                      if (
+                        disposed ||
+                        activeVaultIdRef.current !== activeVaultId ||
+                        activeNoteRef.current?.path !== curNote.path
+                      ) {
+                        return;
+                      }
+                      if (diskNote.etag === latestEtagRef.current) return;
+                      const persistedContent =
+                        notePersistedRef.current.get(noteKey)?.content ?? curNote.content;
+                      if (draftContentRef.current === persistedContent) {
+                        notePersistedRef.current.set(noteKey, {
+                          etag: diskNote.etag,
+                          content: diskNote.content,
+                        });
+                        latestEtagRef.current = diskNote.etag;
+                        activeNoteRef.current = diskNote;
+                        draftContentRef.current = diskNote.content;
+                        setActiveNote(diskNote);
+                        setDraftContent(diskNote.content);
+                      } else {
+                        setSaveState("conflict");
+                        setConflictData({
+                          serverEtag: diskNote.etag,
+                          serverContent: diskNote.content,
+                        });
+                      }
+                    })
+                    .catch(() => {});
+                }
+              }
+            }
+          } catch {
+            // ignore malformed event frames
+          }
+        };
+      } catch {
+        setWsConnected(false);
+      }
+    };
+
+    connect();
     return () => {
+      disposed = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
       ws?.close();
     };
-  }, [activeVaultId, activeNote?.path, refreshVaultSidebars]);
+  }, [activeVaultId]);
 
   const flushSave = useCallback(
     async (contentToSave: string) => {
-      if (!activeVaultId || !activeNote || activeVault?.read_only) return;
-      if (contentToSave === activeNote.content) {
-        setSaveState("saved");
-        return;
-      }
-      setSaveState("saving");
-      try {
-        const updated = await aimApi.writeNote(activeVaultId, {
-          path: activeNote.path,
-          content: contentToSave,
-          expected_etag: latestEtagRef.current,
-        });
-        latestEtagRef.current = updated.etag;
-        setActiveNote(updated);
-        setSaveState("saved");
-        setConflictData(null);
-        await removeOfflineDraft(activeVaultId, updated.path);
-        setOfflineDrafts(await listOfflineDrafts(activeVaultId));
-        const [bl, gr, tasksRes] = await Promise.all([
-          aimApi.getBacklinks(activeVaultId, updated.path),
-          aimApi.getGraph(activeVaultId, graphLocalMode ? updated.path : undefined, 2),
-          aimApi.getTasks(activeVaultId),
-        ]);
-        setBacklinks(bl);
-        setGraph(gr);
-        setVaultTasks(tasksRes.tasks);
-      } catch (err) {
-        if (err instanceof ConflictHttpError) {
-          setSaveState("conflict");
-          setConflictData({
-            serverEtag: err.currentEtag,
-            serverContent: err.currentContent,
-          });
-        } else {
-          // Network unreachable / mobile PWA offline: persist draft in IndexedDB with ancestor base!
-          await enqueueOfflineDraft({
-            vaultId: activeVaultId,
-            path: activeNote.path,
-            draftContent: contentToSave,
-            baseEtag: latestEtagRef.current,
-            baseContent: activeNote.content,
-          });
-          setOfflineDrafts(await listOfflineDrafts(activeVaultId));
-          setSaveState("offline");
-        }
-      }
+      const vid = activeVaultIdRef.current;
+      const note = activeNoteRef.current;
+      if (!vid || !note || activeVaultReadOnlyRef.current) return;
+      const noteKey = `${vid}::${note.path}`;
+      const persisted = notePersistedRef.current.get(noteKey);
+      await saveSnapshot({
+        vaultId: vid,
+        path: note.path,
+        content: contentToSave,
+        expectedEtag: persisted ? persisted.etag : latestEtagRef.current,
+        baseContent: persisted ? persisted.content : note.content,
+        readOnly: activeVaultReadOnlyRef.current,
+      });
     },
-    [activeVaultId, activeNote, activeVault?.read_only, graphLocalMode]
+    [saveSnapshot]
   );
 
-  // Debounced auto-save on typing
+  // Debounced auto-save on typing (excludes `saveState` from deps to prevent double-PUT 409s; stays active while offline!)
   useEffect(() => {
-    if (!activeNote || activeVault?.read_only) return;
-    if (draftContent === activeNote.content || saveState === "conflict" || saveState === "offline") return;
-    setSaveState("dirty");
+    const vid = activeVaultId;
+    const notePath = activeNote?.path;
+    if (!vid || !notePath || activeVault?.read_only) return;
+    if (saveStateRef.current === "conflict") return;
+
+    const noteKey = `${vid}::${notePath}`;
+    const persistedContent =
+      notePersistedRef.current.get(noteKey)?.content ?? activeNoteRef.current?.content ?? "";
+    if (draftContent === persistedContent) return;
+
+    if (saveStateRef.current !== "offline") {
+      setSaveState("dirty");
+    }
+    const snapshotVaultId = vid;
+    const snapshotPath = notePath;
+    const snapshotContent = draftContent;
+    const snapshotEtag = notePersistedRef.current.get(noteKey)?.etag ?? latestEtagRef.current;
+
     const timer = window.setTimeout(() => {
-      flushSave(draftContent);
+      debounceTimerRef.current = null;
+      saveSnapshot({
+        vaultId: snapshotVaultId,
+        path: snapshotPath,
+        content: snapshotContent,
+        expectedEtag: snapshotEtag,
+        baseContent: persistedContent,
+        readOnly: Boolean(activeVault?.read_only),
+      });
     }, 550);
-    return () => window.clearTimeout(timer);
-  }, [draftContent, activeNote, activeVault?.read_only, saveState, flushSave]);
+    debounceTimerRef.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (debounceTimerRef.current === timer) {
+        debounceTimerRef.current = null;
+      }
+    };
+  }, [draftContent, activeVaultId, activeNote?.path, activeVault?.read_only, saveSnapshot]);
+
+  // Flush dirty buffer on tab close / pagehide
+  useEffect(() => {
+    const onPageHide = () => {
+      const vid = activeVaultIdRef.current;
+      const note = activeNoteRef.current;
+      if (!vid || !note || activeVaultReadOnlyRef.current) return;
+      const noteKey = `${vid}::${note.path}`;
+      const persisted = notePersistedRef.current.get(noteKey);
+      const baseContent = persisted ? persisted.content : note.content;
+      const baseEtag = persisted ? persisted.etag : latestEtagRef.current;
+      if (draftContentRef.current !== baseContent) {
+        enqueueOfflineDraft({
+          vaultId: vid,
+          path: note.path,
+          draftContent: draftContentRef.current,
+          baseEtag,
+          baseContent,
+        }).catch(() => {});
+        flushCurrentDirtyDraft().catch(() => {});
+      }
+    };
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("beforeunload", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("beforeunload", onPageHide);
+    };
+  }, [flushCurrentDirtyDraft]);
 
   const flushOfflineQueue = useCallback(async () => {
-    if (!activeVaultId) return;
-    const queued = await listOfflineDrafts(activeVaultId);
-    if (queued.length === 0) return;
-    for (const item of queued) {
-      const res = await aimApi.mergeOfflineDraft(activeVaultId, {
-        path: item.path,
-        draft_content: item.draftContent,
-        base_etag: item.baseEtag,
-        base_content: item.baseContent,
-        device_id: "pwa-offline",
-      });
-      await removeOfflineDraft(activeVaultId, item.path);
-      if (activeNote && activeNote.path === item.path) {
-        await openNote(res.note.path);
+    const vid = activeVaultIdRef.current;
+    if (!vid || offlineFlushLockRef.current) return;
+    offlineFlushLockRef.current = true;
+    try {
+      // Ensure any un-debounced keystrokes typed right before reconnect are captured in the queue first!
+      const curNote = activeNoteRef.current;
+      if (curNote && !activeVaultReadOnlyRef.current) {
+        const noteKey = `${vid}::${curNote.path}`;
+        const persisted = notePersistedRef.current.get(noteKey);
+        const baseContent = persisted ? persisted.content : curNote.content;
+        const baseEtag = persisted ? persisted.etag : latestEtagRef.current;
+        if (saveStateRef.current === "offline" && draftContentRef.current !== baseContent) {
+          if (debounceTimerRef.current !== null) {
+            window.clearTimeout(debounceTimerRef.current);
+            debounceTimerRef.current = null;
+          }
+          await enqueueOfflineDraft({
+            vaultId: vid,
+            path: curNote.path,
+            draftContent: draftContentRef.current,
+            baseEtag,
+            baseContent,
+          });
+        }
       }
+
+      const queued = await listOfflineDrafts(vid);
+      if (queued.length === 0) return;
+      for (const item of queued) {
+        try {
+          const res = await aimApi.mergeOfflineDraft(vid, {
+            path: item.path,
+            draft_content: item.draftContent,
+            base_etag: item.baseEtag,
+            base_content: item.baseContent,
+            device_id: "pwa-offline",
+          });
+          await removeOfflineDraft(vid, item.path);
+          notePersistedRef.current.set(`${vid}::${res.note.path}`, {
+            etag: res.note.etag,
+            content: res.note.content,
+          });
+          if (activeNoteRef.current && activeNoteRef.current.path === item.path) {
+            if (draftContentRef.current === item.draftContent) {
+              await openNote(res.note.path, vid, { skipFlush: true });
+            } else {
+              latestEtagRef.current = res.note.etag;
+              setSaveState("dirty");
+            }
+          }
+        } catch {
+          // Keep failed item in IndexedDB for next retry without aborting sibling items
+        }
+      }
+      const remaining = await listOfflineDrafts(vid);
+      setOfflineDrafts(remaining);
+      if (remaining.length === 0 && saveStateRef.current === "offline") {
+        setSaveState("saved");
+      }
+      await refreshVaultSidebarsRef.current(vid, activeNoteRef.current?.path);
+    } finally {
+      offlineFlushLockRef.current = false;
     }
-    setOfflineDrafts(await listOfflineDrafts(activeVaultId));
-    await refreshVaultSidebars(activeVaultId, activeNote?.path);
-  }, [activeVaultId, activeNote, openNote, refreshVaultSidebars]);
+  }, [openNote]);
 
   useEffect(() => {
     if (!activeVaultId) return;
@@ -474,15 +830,18 @@ export const App: React.FC = () => {
 
   const handleToggleTask = async (path: string, lineNumber: number) => {
     if (!activeVaultId || activeVault?.read_only) return;
+    if (activeNoteRef.current?.path === path) {
+      await flushCurrentDirtyDraft();
+    }
     const updated = await aimApi.toggleTask(activeVaultId, {
       path,
       line_number: lineNumber,
-      expected_etag: activeNote?.path === path ? latestEtagRef.current ?? undefined : undefined,
+      expected_etag: activeNoteRef.current?.path === path ? latestEtagRef.current ?? undefined : undefined,
     });
-    if (activeNote?.path === path) {
-      await openNote(path);
+    if (activeNoteRef.current?.path === path) {
+      await openNote(path, activeVaultId, { skipFlush: true });
     }
-    await refreshVaultSidebars(activeVaultId, activeNote?.path);
+    await refreshVaultSidebars(activeVaultId, activeNoteRef.current?.path);
     return updated;
   };
 
@@ -494,7 +853,7 @@ export const App: React.FC = () => {
       device_tag: "pwa",
     });
     await refreshVaultSidebars(activeVaultId, activeNote.path);
-    await openNote(activeNote.path);
+    await openNote(activeNote.path, activeVaultId, { skipFlush: true });
   };
 
   const handleAddVaultSubmit = async (e: React.FormEvent) => {
@@ -540,7 +899,10 @@ export const App: React.FC = () => {
           >
             <span className="aim-brand-glyph">M</span>
             <ScrambleText text="A.I.M. MD" triggerKey={globalTick} scrambleOnMount={true} />
-            <span className={`aim-status-dot ${wsConnected ? "aim-pulse" : ""}`} />
+            <span
+              className={`aim-status-dot ${wsConnected ? "aim-pulse" : "disconnected"}`}
+              title={wsConnected ? "Live Vault Watchdog Connected" : "Vault Watchdog Disconnected"}
+            />
           </button>
 
           {vaults.length > 0 && (
@@ -551,6 +913,7 @@ export const App: React.FC = () => {
               onChange={async (e) => {
                 const nextId = e.target.value;
                 pulseMatrix();
+                await flushCurrentDirtyDraft();
                 await aimApi.activateVault(nextId);
                 setActiveVaultId(nextId);
               }}
@@ -753,13 +1116,18 @@ export const App: React.FC = () => {
                 </div>
 
                 <div className="aim-note-controls">
-                  <span className={`aim-save-badge ${saveState === "conflict" ? "conflict" : ""}`}>
+                  <span
+                    className={`aim-save-badge ${
+                      saveState === "conflict" || saveState === "error" ? "conflict" : ""
+                    }`}
+                  >
                     {saveState === "readonly" && "READ-ONLY"}
                     {saveState === "saved" && `SAVED · ${activeNote.etag.slice(0, 8)}`}
                     {saveState === "dirty" && "MODIFIED…"}
                     {saveState === "saving" && "SAVING…"}
                     {saveState === "offline" && `OFFLINE QUEUED (${offlineDrafts.length})`}
                     {saveState === "conflict" && "409 ETAG CONFLICT"}
+                    {saveState === "error" && "SAVE ERROR"}
                   </span>
 
                   <div className="aim-seg-group" role="group" aria-label="Editor View Mode">
@@ -768,8 +1136,11 @@ export const App: React.FC = () => {
                         key={m}
                         type="button"
                         className={`aim-seg-btn ${editorMode === m ? "active" : ""}`}
-                        onClick={() => {
+                        onClick={async () => {
                           pulseMatrix();
+                          if (m === "kanban") {
+                            await flushCurrentDirtyDraft();
+                          }
                           setEditorMode(m);
                         }}
                       >
@@ -785,10 +1156,22 @@ export const App: React.FC = () => {
                       title="Delete Note"
                       onClick={async () => {
                         if (!activeVaultId) return;
-                        await aimApi.deleteNote(activeVaultId, activeNote.path, latestEtagRef.current ?? undefined);
+                        if (debounceTimerRef.current !== null) {
+                          window.clearTimeout(debounceTimerRef.current);
+                          debounceTimerRef.current = null;
+                        }
+                        await aimApi.deleteNote(
+                          activeVaultId,
+                          activeNote.path,
+                          latestEtagRef.current ?? undefined
+                        );
                         const files = await refreshVaultSidebars(activeVaultId, null);
-                        if (files[0]) openNote(files[0]);
-                        else setActiveNote(null);
+                        if (files[0]) await openNote(files[0], activeVaultId, { skipFlush: true });
+                        else {
+                          activeNoteRef.current = null;
+                          draftContentRef.current = "";
+                          setActiveNote(null);
+                        }
                       }}
                     >
                       <Trash2 size={13} />
@@ -796,6 +1179,17 @@ export const App: React.FC = () => {
                   )}
                 </div>
               </div>
+
+              {saveErrorDetail && saveState === "error" && (
+                <div className="aim-conflict-banner" data-testid="save-error-banner">
+                  <span>Save rejected by daemon: {saveErrorDetail}</span>
+                  <MatrixButton
+                    label="RETRY SAVE"
+                    variant="outline"
+                    onClick={() => flushSave(draftContentRef.current)}
+                  />
+                </div>
+              )}
 
               {conflictData && (
                 <div className="aim-conflict-banner">
@@ -811,7 +1205,7 @@ export const App: React.FC = () => {
                     <MatrixButton
                       label="RELOAD DISK"
                       variant="outline"
-                      onClick={() => openNote(activeNote.path)}
+                      onClick={() => openNote(activeNote.path, activeVaultId ?? undefined, { skipFlush: true })}
                     />
                   </div>
                 </div>
@@ -842,8 +1236,8 @@ export const App: React.FC = () => {
                     value={draftContent}
                     readOnly={Boolean(activeVault?.read_only)}
                     jumpToLine={jumpToLine}
-                    onChange={setDraftContent}
-                    onSaveShortcut={() => flushSave(draftContent)}
+                    onChange={handleDraftChange}
+                    onSaveShortcut={() => flushSave(draftContentRef.current)}
                     onOpenWikilink={handleOpenWikilink}
                   />
                 )}
@@ -865,7 +1259,7 @@ export const App: React.FC = () => {
                     notePath={activeNote.path}
                     readOnly={Boolean(activeVault?.read_only)}
                     onBoardMutated={async () => {
-                      await openNote(activeNote.path);
+                      await openNote(activeNote.path, activeVaultId, { skipFlush: true });
                       await refreshVaultSidebars(activeVaultId, activeNote.path);
                     }}
                   />
@@ -904,22 +1298,28 @@ export const App: React.FC = () => {
             onOpenWikilink={handleOpenWikilink}
             onJumpToLine={(line) => setJumpToLine({ line, nonce: Date.now() })}
             onToggleTask={handleToggleTask}
+            onFlushBeforeMutate={async () => {
+              const flushed = await flushCurrentDirtyDraft();
+              return flushed?.etag ?? latestEtagRef.current;
+            }}
             onAppendTasksToNote={async (newTasks) => {
-              if (!activeVaultId || !activeNote || activeVault?.read_only) return;
+              if (!activeVaultId || !activeNoteRef.current || activeVault?.read_only) return;
+              const flushed = await flushCurrentDirtyDraft();
+              const baseNote = flushed ?? activeNoteRef.current;
               const block = newTasks.map((t) => `- [ ] ${t}`).join("\n");
-              const sep = activeNote.content.endsWith("\n") ? "" : "\n";
+              const sep = baseNote.content.endsWith("\n") ? "" : "\n";
               await aimApi.writeNote(activeVaultId, {
-                path: activeNote.path,
-                content: `${activeNote.content}${sep}\n${block}\n`,
+                path: baseNote.path,
+                content: `${baseNote.content}${sep}\n${block}\n`,
                 expected_etag: latestEtagRef.current,
               });
-              await openNote(activeNote.path);
-              await refreshVaultSidebars(activeVaultId, activeNote.path);
+              await openNote(baseNote.path, activeVaultId, { skipFlush: true });
+              await refreshVaultSidebars(activeVaultId, baseNote.path);
             }}
             onNoteMutated={async () => {
-              if (!activeVaultId || !activeNote) return;
-              await openNote(activeNote.path);
-              await refreshVaultSidebars(activeVaultId, activeNote.path);
+              if (!activeVaultId || !activeNoteRef.current) return;
+              await openNote(activeNoteRef.current.path, activeVaultId, { skipFlush: true });
+              await refreshVaultSidebars(activeVaultId, activeNoteRef.current.path);
             }}
           />
         )}

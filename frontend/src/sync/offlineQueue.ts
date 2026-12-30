@@ -1,7 +1,7 @@
 /**
  * Browser IndexedDB offline draft queue (with automatic in-memory fallback for headless test envs).
- * Ensures mobile/desktop PWA edits made while offline are preserved with their ancestor ETag & content
- * and replayed cleanly via deterministic diff3 3-way merge on reconnect.
+ * Ensures mobile/desktop PWA edits made while offline are preserved with their original ancestor ETag & content
+ * across continuous multi-paragraph offline edits and replayed cleanly via deterministic diff3 3-way merge on reconnect.
  */
 
 export interface OfflineDraftEntry {
@@ -40,17 +40,54 @@ export function makeDraftKey(vaultId: string, path: string): string {
   return `${vaultId}::${path}`;
 }
 
+export async function getOfflineDraft(
+  vaultId: string,
+  path: string
+): Promise<OfflineDraftEntry | null> {
+  const key = makeDraftKey(vaultId, path);
+  if (!hasIndexedDb()) {
+    return memoryFallback.get(key) ?? null;
+  }
+  try {
+    const db = await openDraftDb();
+    return await new Promise<OfflineDraftEntry | null>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const req = tx.objectStore(STORE_NAME).get(key);
+      req.onsuccess = () => {
+        db.close();
+        resolve((req.result as OfflineDraftEntry | undefined) ?? memoryFallback.get(key) ?? null);
+      };
+      req.onerror = () => {
+        db.close();
+        reject(req.error);
+      };
+    });
+  } catch {
+    return memoryFallback.get(key) ?? null;
+  }
+}
+
 export async function enqueueOfflineDraft(
   entry: Omit<OfflineDraftEntry, "key" | "updatedAtMs">
 ): Promise<OfflineDraftEntry> {
+  const key = makeDraftKey(entry.vaultId, entry.path);
+  const existing = await getOfflineDraft(entry.vaultId, entry.path);
+
+  // CRITICAL (MD-004): Always preserve the first queued ancestor `baseEtag` & `baseContent` across continuous offline edits!
+  const preservedBaseEtag = existing ? existing.baseEtag : entry.baseEtag;
+  const preservedBaseContent =
+    existing && existing.baseContent !== null ? existing.baseContent : entry.baseContent;
+
   const record: OfflineDraftEntry = {
     ...entry,
-    key: makeDraftKey(entry.vaultId, entry.path),
+    key,
+    baseEtag: preservedBaseEtag,
+    baseContent: preservedBaseContent,
     updatedAtMs: Date.now(),
   };
 
+  memoryFallback.set(record.key, record);
   if (!hasIndexedDb()) {
-    memoryFallback.set(record.key, record);
     return record;
   }
 
@@ -69,7 +106,7 @@ export async function enqueueOfflineDraft(
       };
     });
   } catch {
-    memoryFallback.set(record.key, record);
+    // memoryFallback already updated
   }
   return record;
 }
@@ -126,4 +163,22 @@ export async function removeOfflineDraft(vaultId: string, path: string): Promise
 
 export async function clearAllOfflineDraftsForTest(): Promise<void> {
   memoryFallback.clear();
+  if (!hasIndexedDb()) return;
+  try {
+    const db = await openDraftDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    });
+  } catch {
+    // ignore
+  }
 }

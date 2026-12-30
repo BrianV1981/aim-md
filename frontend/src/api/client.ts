@@ -264,6 +264,17 @@ export class ConflictHttpError extends Error {
   }
 }
 
+export class ApiHttpError extends Error {
+  status: number;
+  detail: string;
+  constructor(status: number, detail: string) {
+    super(detail || `HTTP ${status}`);
+    this.name = "ApiHttpError";
+    this.status = status;
+    this.detail = detail || `HTTP ${status}`;
+  }
+}
+
 export function getAimMdApiToken(): string {
   if (typeof window === "undefined") return "";
   const winTok = (window as unknown as { __AIM_MD_TOKEN__?: string }).__AIM_MD_TOKEN__;
@@ -321,7 +332,8 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`);
+    const detail = typeof body?.detail === "string" ? body.detail : `HTTP ${res.status}`;
+    throw new ApiHttpError(res.status, detail);
   }
   return res.json() as Promise<T>;
 }

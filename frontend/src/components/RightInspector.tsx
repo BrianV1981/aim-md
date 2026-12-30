@@ -23,6 +23,7 @@ export const RightInspector: React.FC<{
   onToggleTask: (path: string, lineNumber: number) => void;
   onAppendTasksToNote?: (tasks: string[]) => Promise<void>;
   onNoteMutated?: () => Promise<void>;
+  onFlushBeforeMutate?: () => Promise<string | null>;
 }> = ({
   vaultId = null,
   activeNotePath,
@@ -41,6 +42,7 @@ export const RightInspector: React.FC<{
   onToggleTask,
   onAppendTasksToNote,
   onNoteMutated,
+  onFlushBeforeMutate,
 }) => {
   const [tab, setTab] = useState<"backlinks" | "outline" | "graph" | "ai">("backlinks");
 
@@ -247,6 +249,7 @@ export const RightInspector: React.FC<{
             activeNoteEtag={activeNoteEtag}
             readOnly={readOnly}
             onOpenNote={onOpenNote}
+            onFlushBeforeMutate={onFlushBeforeMutate}
             onAppendTasksToNote={async (tasks) => {
               if (onAppendTasksToNote) await onAppendTasksToNote(tasks);
             }}
