@@ -7,6 +7,12 @@ import interFontUrl from "../../public/fonts/inter-latin-wght-normal.woff2?url";
 import jbMonoFontUrl from "../../public/fonts/jetbrains-mono-latin-wght-normal.woff2?url";
 import swSource from "../../public/sw.js?raw";
 import { App } from "../App";
+import {
+  buildVaultWsUrl,
+  getAimMdBaseUrl,
+  resolveAimMdApiUrl,
+  resolveAimMdMediaUrl,
+} from "../api/client";
 import { CalendarWidget } from "../components/CalendarWidget";
 import { CodeMirrorEditor, computeDocumentLineKinds } from "../components/CodeMirrorEditor";
 import { GraphView } from "../components/GraphView";
@@ -646,5 +652,48 @@ describe("Issue #13 Regression Suite: Air-Gapped Fonts, Service Worker, Preview/
     expect(dispatchOnlyRenders).toBe(1);
     fireEvent.click(screen.getByRole("button", { name: "PULSE TEST" }));
     expect(dispatchOnlyRenders).toBe(1);
+  });
+
+  it("(MD-011) resolves Tauri injected daemon base URL + bearer token for REST/WS/media and renders captured stderr diagnostics when daemon startup fails", async () => {
+    const win = window as unknown as Record<string, unknown>;
+    win.__AIM_MD_DAEMON_URL__ = "http://127.0.0.1:18765/";
+    win.__AIM_MD_TOKEN__ = "tauri-session-token-0123456789abcdef";
+    win.__AIM_MD_DAEMON_STATUS__ = {
+      healthy: false,
+      port: 18765,
+      base_url: "http://127.0.0.1:18765",
+      mode: "failed",
+      error: "Simulated sidecar boot crash",
+      stderr: ["Traceback: ImportError in custom module"],
+    };
+
+    try {
+      expect(getAimMdBaseUrl()).toBe("http://127.0.0.1:18765");
+      expect(resolveAimMdApiUrl("/api/vaults")).toBe("http://127.0.0.1:18765/api/vaults");
+      expect(buildVaultWsUrl("demo")).toBe(
+        "ws://127.0.0.1:18765/ws/vaults/demo?token=tauri-session-token-0123456789abcdef"
+      );
+      expect(resolveAimMdMediaUrl("/api/vaults/demo/media/raw?path=clip.wav")).toBe(
+        "http://127.0.0.1:18765/api/vaults/demo/media/raw?path=clip.wav&token=tauri-session-token-0123456789abcdef"
+      );
+
+      vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Connection refused"));
+
+      render(
+        <MatrixScrambleProvider>
+          <App />
+        </MatrixScrambleProvider>
+      );
+
+      await waitFor(() => {
+        const diag = screen.getByTestId("tauri-daemon-diagnostic");
+        expect(diag).toHaveTextContent("Simulated sidecar boot crash");
+        expect(diag).toHaveTextContent("Traceback: ImportError in custom module");
+      });
+    } finally {
+      delete win.__AIM_MD_DAEMON_URL__;
+      delete win.__AIM_MD_TOKEN__;
+      delete win.__AIM_MD_DAEMON_STATUS__;
+    }
   });
 });

@@ -35,6 +35,7 @@ frontend/.vite/
 src-tauri/target/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
+desktop/src-tauri/binaries/
 
 # Vault local caches, databases & secrets
 .aim-md/

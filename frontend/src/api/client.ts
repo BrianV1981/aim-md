@@ -253,6 +253,15 @@ export interface PublishSiteResponse {
   generated_at: string;
 }
 
+export interface TauriDaemonStatus {
+  healthy: boolean;
+  port: number;
+  base_url: string;
+  mode: string;
+  error: string | null;
+  stderr: string[];
+}
+
 export class ConflictHttpError extends Error {
   currentEtag: string | null;
   currentContent: string | null;
@@ -303,17 +312,58 @@ export function getAimMdApiToken(): string {
   }
 }
 
-export function buildVaultWsUrl(vaultId: string): string {
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+export function getAimMdBaseUrl(): string {
+  if (typeof window === "undefined") return "";
+  const raw = (window as unknown as { __AIM_MD_DAEMON_URL__?: string }).__AIM_MD_DAEMON_URL__;
+  if (raw && raw.trim()) {
+    return raw.trim().replace(/\/+$/, "");
+  }
+  return "";
+}
+
+export function getTauriDaemonStatus(): TauriDaemonStatus | null {
+  if (typeof window === "undefined") return null;
+  const st = (window as unknown as { __AIM_MD_DAEMON_STATUS__?: TauriDaemonStatus | null })
+    .__AIM_MD_DAEMON_STATUS__;
+  return st ?? null;
+}
+
+export function resolveAimMdApiUrl(url: string): string {
+  if (!url.startsWith("/") || url.startsWith("//")) return url;
+  const base = getAimMdBaseUrl();
+  return base ? `${base}${url}` : url;
+}
+
+export function resolveAimMdMediaUrl(url: string | null): string | null {
+  if (!url) return null;
+  const resolved = resolveAimMdApiUrl(url);
+  const base = getAimMdBaseUrl();
   const tok = getAimMdApiToken();
-  const base = `${proto}//${window.location.host}/ws/vaults/${encodeURIComponent(vaultId)}`;
+  if (base && tok && !/[?&]token=/.test(resolved)) {
+    const sep = resolved.includes("?") ? "&" : "?";
+    return `${resolved}${sep}token=${encodeURIComponent(tok)}`;
+  }
+  return resolved;
+}
+
+export function buildVaultWsUrl(vaultId: string): string {
+  const daemonBase = getAimMdBaseUrl();
+  const tok = getAimMdApiToken();
+  let wsOrigin: string;
+  if (daemonBase) {
+    wsOrigin = daemonBase.replace(/^http:/i, "ws:").replace(/^https:/i, "wss:");
+  } else {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    wsOrigin = `${proto}//${window.location.host}`;
+  }
+  const base = `${wsOrigin}/ws/vaults/${encodeURIComponent(vaultId)}`;
   return tok ? `${base}?token=${encodeURIComponent(tok)}` : base;
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const tok = getAimMdApiToken();
   const authHeaders: Record<string, string> = tok ? { Authorization: `Bearer ${tok}` } : {};
-  const res = await fetch(url, {
+  const res = await fetch(resolveAimMdApiUrl(url), {
     ...init,
     headers: {
       "Content-Type": "application/json",

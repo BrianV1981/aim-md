@@ -23,9 +23,11 @@ import {
   buildVaultWsUrl,
   CalendarMonthResponse,
   ConflictHttpError,
+  getTauriDaemonStatus,
   GraphResponse,
   NotePayload,
   TaskItem,
+  TauriDaemonStatus,
   TreeNode,
   VaultInfo,
 } from "./api/client";
@@ -128,6 +130,10 @@ export const App: React.FC = () => {
   >("saved");
   const [saveErrorDetail, setSaveErrorDetail] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [daemonDiag, setDaemonDiag] = useState<TauriDaemonStatus | null>(() => {
+    const st = getTauriDaemonStatus();
+    return st && !st.healthy ? st : null;
+  });
   const [offlineDrafts, setOfflineDrafts] = useState<OfflineDraftEntry[]>([]);
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
@@ -472,13 +478,22 @@ export const App: React.FC = () => {
 
   // Initial vault discovery
   useEffect(() => {
+    const st = getTauriDaemonStatus();
+    if (st && !st.healthy) {
+      setDaemonDiag(st);
+    }
     (async () => {
       try {
         const res = await aimApi.listVaults();
         setVaults(res.vaults);
         setActiveVaultId(res.active_vault_id);
+        setDaemonDiag(null);
       } catch {
-        // offline shell mode
+        // offline shell mode (or Tauri daemon startup failure surfaced via daemonDiag)
+        const latestStatus = getTauriDaemonStatus();
+        if (latestStatus && !latestStatus.healthy) {
+          setDaemonDiag(latestStatus);
+        }
       }
     })();
   }, []);
@@ -1132,6 +1147,36 @@ export const App: React.FC = () => {
         <div className="aim-action-error-banner" data-testid="ui-error-banner">
           <span>{actionError}</span>
           <MatrixButton label="DISMISS" variant="ghost" onClick={() => setActionError(null)} />
+        </div>
+      )}
+
+      {daemonDiag && !daemonDiag.healthy && (
+        <div
+          className="aim-action-error-banner"
+          style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}
+          data-testid="tauri-daemon-diagnostic"
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <strong>
+              Local Vault Daemon Startup Error ({daemonDiag.mode} · port {daemonDiag.port}):{" "}
+              {daemonDiag.error || "Daemon did not pass health handshake."}
+            </strong>
+            <MatrixButton label="DISMISS" variant="ghost" onClick={() => setDaemonDiag(null)} />
+          </div>
+          {daemonDiag.stderr.length > 0 && (
+            <pre
+              className="aim-ai-pre"
+              style={{
+                maxHeight: 140,
+                overflowY: "auto",
+                background: "var(--aim-console)",
+                padding: 8,
+                borderRadius: 6,
+              }}
+            >
+              {daemonDiag.stderr.join("\n")}
+            </pre>
+          )}
         </div>
       )}
 

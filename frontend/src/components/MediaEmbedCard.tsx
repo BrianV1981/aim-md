@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Bookmark, Camera, MapPin, Mic, ShieldCheck } from "lucide-react";
-import { aimApi, MediaInspectResponse } from "../api/client";
+import { aimApi, MediaInspectResponse, resolveAimMdMediaUrl } from "../api/client";
 
 const AUDIO_EXT_RE = /\.(m4a|ogg|opus|flac|mp3|wav|amr|aac|webm)$/i;
 const IMAGE_EXT_RE = /\.(jpg|jpeg|png|webp|gif|svg|bmp|avif|ico)$/i;
@@ -75,14 +75,15 @@ export const MediaEmbedCard: React.FC<{
   }
 
   if (info.kind === "image") {
+    const imgSrc = resolveAimMdMediaUrl(info.stream_url) || info.stream_url;
     return (
       <figure className="aim-mms-figure" data-testid="mms-image-embed">
         <img
-          src={info.stream_url}
+          src={imgSrc}
           alt={info.filename}
           className="aim-mms-img"
           loading="lazy"
-          onClick={() => setExpandedPhotoUrl(info.stream_url)}
+          onClick={() => setExpandedPhotoUrl(imgSrc)}
         />
         <figcaption className="aim-mms-caption">{info.filename}</figcaption>
         {expandedPhotoUrl && (
@@ -95,6 +96,7 @@ export const MediaEmbedCard: React.FC<{
   }
 
   const sc = info.sidecar;
+  const audioSrc = resolveAimMdMediaUrl(info.stream_url) || info.stream_url;
 
   return (
     <div className="aim-media-card" data-testid="aim-recorder-player">
@@ -139,7 +141,7 @@ export const MediaEmbedCard: React.FC<{
         ref={audioRef}
         controls
         preload="metadata"
-        src={info.stream_url}
+        src={audioSrc}
         className="aim-audio-element"
       />
 
@@ -169,11 +171,15 @@ export const MediaEmbedCard: React.FC<{
                   <button
                     type="button"
                     className="aim-bookmark-photo-btn"
-                    onClick={() => setExpandedPhotoUrl(bm.photo_url)}
+                    onClick={() => setExpandedPhotoUrl(resolveAimMdMediaUrl(bm.photo_url))}
                     title="View timestamped evidence photo"
                   >
                     <Camera size={12} />
-                    <img src={bm.photo_url} alt={bm.label} className="aim-bookmark-thumb" />
+                    <img
+                      src={resolveAimMdMediaUrl(bm.photo_url) || bm.photo_url}
+                      alt={bm.label}
+                      className="aim-bookmark-thumb"
+                    />
                   </button>
                 )}
               </div>

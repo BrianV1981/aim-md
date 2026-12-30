@@ -5,8 +5,12 @@
   "license": "Apache-2.0",
   "scripts": {
     "tauri": "tauri",
+    "stage-sidecar": "python scripts/build_sidecar.py",
     "check": "cargo check --manifest-path src-tauri/Cargo.toml",
     "test": "cargo test --manifest-path src-tauri/Cargo.toml",
     "build": "cargo build --release --manifest-path src-tauri/Cargo.toml"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.3.1"
   }
 }
