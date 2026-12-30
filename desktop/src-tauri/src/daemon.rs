@@ -821,16 +821,52 @@ mod tests {
             LaunchStrategy::DevCheckout { .. } | LaunchStrategy::Sidecar { .. }
         ));
 
-        // Simulate running directly from `desktop/src-tauri/target/release` (4 levels below repo root)
-        let target_release_dir = manifest_dir.join("target").join("release");
-        let found_from_target = locate_repo_root(&target_release_dir)
-            .expect("locate_repo_root must walk past target/release/backend resource copy");
-        assert_eq!(found_from_target, found);
-        let py_from_target = resolve_python_executable(&target_release_dir);
-        assert!(
-            py_from_target.is_file(),
-            "resolve_python_executable from target/release should resolve real venv interpreter: {py_from_target:?}"
+        // Hermetic sandbox test: simulate running 4 levels deep inside `desktop/src-tauri/target/release`
+        // with a decoy `target/release/backend/aim_md/main.py` resource copy AND a root `.venv`.
+        let unique = format!(
+            "aim-md-tauri-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
         );
+        let sandbox_root = std::env::temp_dir().join(unique);
+        let sandbox_backend_pkg = sandbox_root.join("backend").join("aim_md");
+        let sandbox_target_release = sandbox_root
+            .join("desktop")
+            .join("src-tauri")
+            .join("target")
+            .join("release");
+        let decoy_resource_pkg = sandbox_target_release.join("backend").join("aim_md");
+        let expected_venv_py = if cfg!(windows) {
+            sandbox_root.join(".venv").join("Scripts").join("python.exe")
+        } else {
+            sandbox_root.join(".venv").join("bin").join("python3")
+        };
+
+        std::fs::create_dir_all(&sandbox_backend_pkg).expect("create sandbox backend");
+        std::fs::create_dir_all(&decoy_resource_pkg).expect("create decoy resource backend");
+        std::fs::create_dir_all(expected_venv_py.parent().expect("venv parent"))
+            .expect("create sandbox venv dir");
+        std::fs::write(
+            sandbox_root.join("backend").join("pyproject.toml"),
+            "[project]\nname = \"aim-md\"\n",
+        )
+        .expect("write pyproject.toml");
+        std::fs::write(sandbox_backend_pkg.join("main.py"), "# root main\n")
+            .expect("write root main.py");
+        std::fs::write(decoy_resource_pkg.join("main.py"), "# decoy resource copy\n")
+            .expect("write decoy main.py");
+        std::fs::write(&expected_venv_py, b"").expect("write mock venv python");
+
+        let found_from_target = locate_repo_root(&sandbox_target_release)
+            .expect("locate_repo_root must walk past target/release/backend decoy copy");
+        assert_eq!(found_from_target, sandbox_root);
+        let py_from_target = resolve_python_executable(&sandbox_target_release);
+        assert_eq!(py_from_target, expected_venv_py);
+
+        let _ = std::fs::remove_dir_all(&sandbox_root);
     }
 
     #[test]
