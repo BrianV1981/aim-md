@@ -14,6 +14,7 @@ export const PublishModal: React.FC<{
   const [outputDir, setOutputDir] = useState("");
   const [filterTag, setFilterTag] = useState("");
   const [filterFolder, setFilterFolder] = useState("");
+  const [publishAll, setPublishAll] = useState(false);
   const [theme, setTheme] = useState<AimThemeKey>(defaultTheme);
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<PublishSiteResponse | null>(null);
@@ -34,6 +35,7 @@ export const PublishModal: React.FC<{
         filter_tag: filterTag.trim() || null,
         filter_folder: filterFolder.trim() || null,
         default_theme: theme,
+        publish_all: publishAll,
       });
       setReceipt(res);
     } catch (err) {
@@ -114,6 +116,18 @@ export const PublishModal: React.FC<{
               ))}
             </select>
           </div>
+
+          <label className="aim-task-row">
+            <input
+              type="checkbox"
+              checked={publishAll}
+              onChange={(e) => setPublishAll(e.target.checked)}
+            />
+            <span>
+              Export all notes without requiring <code>publish: true</code> frontmatter (notes with{" "}
+              <code>publish: false</code> are always excluded)
+            </span>
+          </label>
 
           {error && <div className="aim-query-error">{error}</div>}
 

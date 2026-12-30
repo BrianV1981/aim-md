@@ -63,13 +63,42 @@ function renderInlineTokens(
     } else if (raw.startsWith("[")) {
       const m = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(raw);
       if (m) {
-        const href = m[2];
-        const safeHref = /^(https?:|mailto:|\/|#)/i.test(href) ? href : "#";
-        parts.push(
-          <a key={key} href={safeHref} target="_blank" rel="noopener noreferrer">
-            {m[1]}
-          </a>
-        );
+        const href = m[2].trim();
+        const isProtocolRelative = href.startsWith("//");
+        const isInternalDaemonApi = /^\/(api|ws)(\/|$|\?)/i.test(href);
+        const isRelativeMd =
+          !isProtocolRelative &&
+          !isInternalDaemonApi &&
+          !/^[A-Za-z][A-Za-z0-9+.-]*:/i.test(href) &&
+          /\.(md|markdown)(#.*)?$/i.test(href);
+
+        if (isRelativeMd) {
+          const mdTarget = href.split("#")[0].replace(/^\.\//, "");
+          parts.push(
+            <button
+              key={key}
+              type="button"
+              className="aim-preview-wikilink"
+              onClick={() => onOpenWikilink(mdTarget)}
+            >
+              {m[1]}
+            </button>
+          );
+        } else {
+          const isAllowedExternalOrAnchor =
+            !isProtocolRelative &&
+            !isInternalDaemonApi &&
+            (/^(https?:\/\/|mailto:|#)/i.test(href) || (href.startsWith("/") && !href.startsWith("//")));
+          if (isAllowedExternalOrAnchor) {
+            parts.push(
+              <a key={key} href={href} target="_blank" rel="noopener noreferrer">
+                {m[1]}
+              </a>
+            );
+          } else {
+            parts.push(<span key={key}>{m[1]}</span>);
+          }
+        }
       } else {
         parts.push(raw);
       }

@@ -459,6 +459,13 @@ def decrypt_cmd(encrypted_file: str, output_file: str, passphrase_env: str) -> N
     default="emerald",
     show_default=True,
 )
+@click.option(
+    "--all",
+    "publish_all",
+    is_flag=True,
+    default=False,
+    help="Export all notes except those marked `publish: false` (default exports only `publish: true` notes when no --tag/--folder is set).",
+)
 @click.option("--json", "as_json", is_flag=True, default=False)
 def publish_cmd(
     output_dir: str,
@@ -467,6 +474,7 @@ def publish_cmd(
     filter_tag: str | None,
     filter_folder: str | None,
     default_theme: str,
+    publish_all: bool,
     as_json: bool,
 ) -> None:
     """Export a vault into a zero-paywall 6-theme static HTML site ($0 Obsidian Publish replacement)."""
@@ -482,6 +490,7 @@ def publish_cmd(
             filter_tag=filter_tag,
             filter_folder=filter_folder,
             default_theme=default_theme,
+            publish_all=publish_all,
             protected_roots=other_roots,
         )
     except Exception as exc:

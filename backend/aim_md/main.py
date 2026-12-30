@@ -206,6 +206,7 @@ class PublishSiteRequest(BaseModel):
     filter_tag: str | None = None
     filter_folder: str | None = None
     default_theme: str = "emerald"
+    publish_all: bool = False
 
 
 class VaultRuntime:
@@ -939,6 +940,11 @@ def create_app(
         base_headers = {
             "Accept-Ranges": "bytes",
             "Cache-Control": "private, max-age=60",
+            "Content-Security-Policy": (
+                "default-src 'none'; img-src 'self' data:; media-src 'self'; "
+                "style-src 'unsafe-inline'; sandbox"
+            ),
+            "X-Content-Type-Options": "nosniff",
         }
 
         if range_header is not None and range_header.strip() != "":
@@ -1398,6 +1404,7 @@ def create_app(
                 filter_tag=req.filter_tag,
                 filter_folder=req.filter_folder,
                 default_theme=req.default_theme,
+                publish_all=req.publish_all,
                 protected_roots=other_roots,
             )
         except ValueError as exc:

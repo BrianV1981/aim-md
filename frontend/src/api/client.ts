@@ -594,6 +594,7 @@ export const aimApi = {
       filter_tag?: string | null;
       filter_folder?: string | null;
       default_theme?: string;
+      publish_all?: boolean;
     }
   ) =>
     requestJson<PublishSiteResponse>(`/api/vaults/${vaultId}/publish`, {
