@@ -1,6 +1,6 @@
 # A.I.M. MD (`aim-md`) — Architecture & Bulletproof Master Plan (`v0.1.0 → v0.4.0`)
 
-> **Created:** 2026-12-28 | **Status:** Blueprint Phases 1–4 (`#1`–`#4`) & EGM + `aim-auditor` Hardening Waves 1–3 (`#5`–`#15` + `MD-038`) Shipped on `main` — Pass 2 Audited Grade **`A`** (`v0.4.0` Release Tag Hold Cleared)
+> **Created:** 2026-12-28 | **Status:** Blueprint Phases 1–4 (`#1`–`#4`), EGM + `aim-auditor` Hardening Waves 1–3 (`#5`–`#15` + `MD-038`, Pass 2 Grade **`A`**, `v0.4.0` Released), Tauri WSL2/Venv Hardening (`2a8d6a4`, `89b3dfa`, `e6b0f71`), and Effortless `aimpair1:` + QR + OS Keyring E2EE Sync (**Issue `#16`**, `ae36faf`) Shipped on `main`
 
 ---
 
@@ -44,7 +44,8 @@ aim-md/
 │   │   ├── crypto_aimenc1.py    # AIMENC1 41-byte AAD header + PBKDF2-HMAC-SHA256 + AES-256-GCM
 │   │   ├── merge_engine.py      # Deterministic pure-Python diff3 3-way line merge
 │   │   ├── sigv4.py             # Pure-Python AWS Signature Version 4 signer
-│   │   ├── sync_engine.py       # LAN/Tailscale, WebDAV, S3/R2, Git + AIMENC1 + diff3 3-way merge
+│   │   ├── sync_pairing.py      # OS Keyring secret broker, SHA-256 hashed peer invites & aimpair1: codes
+│   │   ├── sync_engine.py       # LAN/Tailscale, WebDAV, S3/R2, Git + AIMENC1 + diff3 3-way merge & Auto-Sync
 │   │   ├── mcp_server.py        # FastMCP stdio JSON-RPC 2.0 server (8 containment-guarded vault tools)
 │   │   ├── ai_assistant.py      # Zero-trust aim-vault / Keyring / Ollama RAG & auto-link copilot
 │   │   ├── publish_engine.py    # $0 6-theme standalone static HTML site exporter (aim-md publish)
@@ -113,3 +114,16 @@ Following Phase 4 (`c416675`), a 4-slice isolated Elephant-Goldfish Model (`egm`
   1. **Issue `#13` (`5a03d28`):** Self-hosted `Inter` + `JetBrains Mono` `.woff2` variable subsets (`0` Google CDN pings), hardened `sw.js` (`aim-md-pwa-v0.4.0`, skips `/media/raw` & `Range`, caches only HTTP `200`, evicts deleted notes, network-first HTML navigation), `MarkdownPreview` embeds across lists/callouts/tables + `![[Note]]` transclusion without creating `<media>.md`, `CodeMirrorEditor` `visibleRanges` decoration pass + YAML frontmatter styling + touch/read-only wikilink tap, `GraphView` bounded layout + `themeKey` canvas repaint, delete/unmount confirmations, exact `#tag` & Daily Note matching, `SyncModal` secret scrubbing, and isolated `MatrixPulseDispatchContext`.
   2. **Issue `#14` (`03cb985`):** Tauri v2 embedded `frontendDist` boot (`__AIM_MD_DAEMON_URL__`, `__AIM_MD_TOKEN__`, `__AIM_MD_DAEMON_STATUS__` init script + `stderr` ring-buffer diagnostic UI), `HTTP/1.0` `"service": "aim-md"` health identity handshake, 3-tier daemon launch (`aim-md-daemon` PyInstaller sidecar / bundled `backend/aim_md` resources / dev checkout), Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) + `taskkill /F /T` & Unix `-pgid` child-tree teardown, `@tauri-apps/cli`, `beforeBuildCommand`, and multi-resolution `icon.ico` (`16/32/48/256`) + `icon.icns`.
   3. **Issue `#15` (`6edc1e8`) + `MD-038` Polish (`02b6063`) + `aim-auditor` Pass 2 Grade `A` (`87de32d`):** Added `aim-md write` (`--content`/`--stdin`/`--append`/`--expected-etag`/`--create-only`), `aim-md vaults remove`, and global/command `--config` CLI parity (`AGENTS.md` Hard Invariant #5), documented all 21 `AIM_*` environment variables and wire/query schemas (`aim-query` YAML + `dataview` DQL, `AIMENC1` 41-byte header, `aim-recorder` Schema v2.1 `.props`), converged `TOOLS.md` + `memory-wiki/`, resolved `MD-038` (`backend/app/*.py` check, Click 9.0 `sys.stdin`, and Peer `AIMENC1` toggle in `SyncModal.tsx`), and achieved **`aim-auditor` Pass 2 Grade `A`** (`D+ → A`, `37/37` Pass 1 findings `MD-001`–`MD-037` closed, `93/93` automated tests + `5/5` multi-OS CI green, `v0.4.0` release tag hold cleared).
+
+---
+
+## 6. Post-`v0.4.0` UX & Desktop Hardening (`2a8d6a4`, `89b3dfa`, `e6b0f71`, Issue `#16` `ae36faf`)
+
+- **Tauri v2 Desktop Launch & WSL2 Port Coexistence (`2a8d6a4`, `89b3dfa`, `e6b0f71`, `5/5` `cargo test`):**
+  1. Enabled `default = ["custom-protocol"]` in `desktop/src-tauri/Cargo.toml` and removed `devUrl` so standalone `cargo run --release` / `aim-md-desktop` binaries always load embedded `frontendDist`.
+  2. Added `TcpStream::connect_timeout` active-listener probing in `is_local_port_free()` so Tauri detects Windows `wslrelay`-forwarded ports (e.g., WSL2 services bound to `:8765`) and auto-selects `:18765`.
+  3. Anchored `locate_repo_root` on `backend/pyproject.toml` (skipping `target/release/backend/aim_md` resource copies) and walked all `.ancestors()` in `resolve_python_executable` so running `target/release/aim-md-desktop.exe` 4 levels deep resolves the root `.venv` / workspace venv interpreter.
+- **Effortless 1-Click E2EE Sync Pairing, OS Keyring & Background Auto-Sync (**Issue `#16`**, `ae36faf`, `71/71` `pytest` + `22/22` `vitest`):**
+  1. **Zero-Plaintext OS Keyring Broker (`sync_pairing.py::SyncCredentialStore`):** Persists `passphrase`, `peer_token`, `webdav_*`, and `s3_*` exclusively in the OS Keyring (Windows Credential Manager DPAPI, Linux SecretService/KWallet, macOS Keychain; `AIM_MD_KEYRING_BACKEND=memory` in `backend/tests/conftest.py`), exposing boolean-only `presence_summary()` flags over HTTP while keeping RAM-only session mode (`remember_secrets=false`), 1-click `FORGET SAVED KEYS`, and `AIM_MD_*` env overrides for power users.
+  2. **1-Click `aimpair1:` Invites & Zero-Dependency SVG QR (`PeerPairingStore` + `QrCodeSvg.tsx`):** Generates 256-bit `secrets.token_urlsafe(32)` tokens storing only their SHA-256 hex digest in `.aim-md/sync/peer_pairing.json` (`hmac.compare_digest` verification, instant 1-click revocation), auto-discovers Tailscale (`100.64.0.0/10`) and LAN IPs, renders an inline air-gapped ISO/IEC 18004 SVG QR code, and enforces strict two-factor separation (the user's `AIMENC1` AES-256-GCM passphrase is never embedded inside the QR/invite code).
+  3. **Hands-Free Background Auto-Sync & CLI Parity (`App.tsx`, `SyncModal.tsx`, `cli.py`):** Runs debounced 5s post-save and configurable periodic (`30s`–`3600s`) `POST /sync/run` `{}` passes with a topbar `SYNC · AUTO` indicator, alongside headless `aim-md sync pair-init`, `pair-join`, `pair-revoke`, `forget-keys`, and saved-profile `aim-md sync run`.
