@@ -174,7 +174,11 @@ fn fill_os_random(buf: &mut [u8]) -> bool {
 pub fn locate_repo_root(start_dir: &Path) -> Option<PathBuf> {
     let mut current = Some(start_dir);
     while let Some(dir) = current {
-        if dir.join("backend").join("aim_md").join("main.py").is_file() {
+        // Require `backend/pyproject.toml` alongside `backend/aim_md/main.py` so Tauri's copied
+        // `target/release/backend/aim_md` resource folder is never mistaken for the repo root.
+        if dir.join("backend").join("pyproject.toml").is_file()
+            && dir.join("backend").join("aim_md").join("main.py").is_file()
+        {
             return Some(dir.to_path_buf());
         }
         current = dir.parent();
@@ -189,21 +193,49 @@ pub fn resolve_python_executable(search_root: &Path) -> PathBuf {
             return p;
         }
     }
-    let candidates = [
-        search_root.join(".venv").join("Scripts").join("python.exe"),
-        search_root.join("..").join("..").join(".venv").join("Scripts").join("python.exe"),
-        search_root.join(".venv").join("bin").join("python3"),
-        search_root.join("..").join("..").join(".venv").join("bin").join("python3"),
-        search_root.join("joshua_os").join("venv").join("Scripts").join("python.exe"),
-        search_root.join("..").join("..").join("joshua_os").join("venv").join("Scripts").join("python.exe"),
-        search_root.join("joshua_os").join("venv").join("bin").join("python3"),
-        search_root.join("..").join("..").join("joshua_os").join("venv").join("bin").join("python3"),
-    ];
-    for cand in candidates {
-        if cand.is_file() {
-            return cand;
+
+    // Walk all ancestor directories of `search_root` (and `current_dir`) so launching from
+    // `desktop/src-tauri/target/release/aim-md-desktop.exe` (4 levels deep) finds `.venv` or `joshua_os/venv`.
+    let cwd = std::env::current_dir().ok();
+    let mut roots: Vec<&Path> = Vec::new();
+    roots.extend(search_root.ancestors());
+    if let Some(ref c) = cwd {
+        for anc in c.ancestors() {
+            if !roots.contains(&anc) {
+                roots.push(anc);
+            }
         }
     }
+
+    for dir in roots {
+        let candidates = [
+            dir.join(".venv").join("Scripts").join("python.exe"),
+            dir.join(".venv").join("bin").join("python3"),
+            dir.join("joshua_os").join("venv").join("Scripts").join("python.exe"),
+            dir.join("joshua_os").join("venv").join("bin").join("python3"),
+        ];
+        for cand in candidates {
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        let home_dir = PathBuf::from(home);
+        let global_candidates = [
+            home_dir.join(".aim").join("engine").join("venv").join("Scripts").join("python.exe"),
+            home_dir.join(".aim").join("engine").join("venv").join("bin").join("python3"),
+            home_dir.join(".aim").join("venv").join("Scripts").join("python.exe"),
+            home_dir.join(".aim").join("venv").join("bin").join("python3"),
+        ];
+        for cand in global_candidates {
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+
     if cfg!(windows) {
         PathBuf::from("python")
     } else {
@@ -253,7 +285,34 @@ pub fn resolve_launch_strategy(exe_dir: Option<&Path>, cwd: Option<&Path>) -> Op
         if bin_subdir.is_file() {
             return Some(LaunchStrategy::Sidecar { binary: bin_subdir });
         }
+    }
 
+    // Prefer live DevCheckout (or staged sidecar inside repo) when running inside a git checkout
+    // (including `desktop/src-tauri/target/release/aim-md-desktop.exe`)
+    if let Some(repo_root) = exe_dir
+        .and_then(locate_repo_root)
+        .or_else(|| cwd.and_then(locate_repo_root))
+    {
+        let staged_dev_sidecar = repo_root
+            .join("desktop")
+            .join("src-tauri")
+            .join("binaries")
+            .join(sidecar_name);
+        if staged_dev_sidecar.is_file() {
+            return Some(LaunchStrategy::Sidecar {
+                binary: staged_dev_sidecar,
+            });
+        }
+
+        let python_bin = resolve_python_executable(&repo_root);
+        let backend_dir = repo_root.join("backend");
+        return Some(LaunchStrategy::DevCheckout {
+            python_bin,
+            backend_dir,
+        });
+    }
+
+    if let Some(ed) = exe_dir {
         // Check packaged Tauri v2 resource directories (Windows/Linux/macOS `.app/Contents/Resources`)
         let resource_candidates = [
             ed.join("backend"),
@@ -272,28 +331,7 @@ pub fn resolve_launch_strategy(exe_dir: Option<&Path>, cwd: Option<&Path>) -> Op
         }
     }
 
-    // Fallback to dev checkout (`locate_repo_root`)
-    let repo_root = cwd
-        .and_then(locate_repo_root)
-        .or_else(|| exe_dir.and_then(locate_repo_root))?;
-
-    let staged_dev_sidecar = repo_root
-        .join("desktop")
-        .join("src-tauri")
-        .join("binaries")
-        .join(sidecar_name);
-    if staged_dev_sidecar.is_file() {
-        return Some(LaunchStrategy::Sidecar {
-            binary: staged_dev_sidecar,
-        });
-    }
-
-    let python_bin = resolve_python_executable(&repo_root);
-    let backend_dir = repo_root.join("backend");
-    Some(LaunchStrategy::DevCheckout {
-        python_bin,
-        backend_dir,
-    })
+    None
 }
 
 pub fn spawn_stderr_collector(
@@ -782,6 +820,17 @@ mod tests {
             strat,
             LaunchStrategy::DevCheckout { .. } | LaunchStrategy::Sidecar { .. }
         ));
+
+        // Simulate running directly from `desktop/src-tauri/target/release` (4 levels below repo root)
+        let target_release_dir = manifest_dir.join("target").join("release");
+        let found_from_target = locate_repo_root(&target_release_dir)
+            .expect("locate_repo_root must walk past target/release/backend resource copy");
+        assert_eq!(found_from_target, found);
+        let py_from_target = resolve_python_executable(&target_release_dir);
+        assert!(
+            py_from_target.is_file(),
+            "resolve_python_executable from target/release should resolve real venv interpreter: {py_from_target:?}"
+        );
     }
 
     #[test]
