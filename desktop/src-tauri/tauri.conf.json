@@ -5,8 +5,7 @@
   "identifier": "org.aim.md",
   "build": {
     "beforeBuildCommand": "npm --prefix ../frontend run build",
-    "frontendDist": "../../frontend/dist",
-    "devUrl": "http://127.0.0.1:8765"
+    "frontendDist": "../../frontend/dist"
   },
   "app": {
     "windows": [
@@ -21,7 +20,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* http://localhost:*; media-src 'self' blob: http://127.0.0.1:* http://localhost:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; object-src 'none'; base-uri 'self'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: blob: http://127.0.0.1:* http://localhost:*; media-src 'self' asset: http://asset.localhost blob: http://127.0.0.1:* http://localhost:*; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; object-src 'none'; base-uri 'self'"
     }
   },
   "bundle": {

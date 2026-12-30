@@ -85,11 +85,21 @@ pub fn validate_health_http_response(raw_http: &str) -> bool {
         && parsed.get("active_vault_id").is_some()
 }
 
+/// Returns `true` only if NOTHING (including WSL2 `wslrelay` localhost forwarding)
+/// is already accepting TCP connections on `127.0.0.1:<port>` AND the OS allows binding it.
+pub fn is_local_port_free(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    if TcpStream::connect_timeout(&addr, Duration::from_millis(80)).is_ok() {
+        return false;
+    }
+    TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
 pub fn choose_free_local_port(preferred: u16) -> u16 {
-    if TcpListener::bind(("127.0.0.1", preferred)).is_ok() {
+    if is_local_port_free(preferred) {
         return preferred;
     }
-    if TcpListener::bind(("127.0.0.1", FALLBACK_PORT)).is_ok() {
+    if is_local_port_free(FALLBACK_PORT) {
         return FALLBACK_PORT;
     }
     TcpListener::bind(("127.0.0.1", 0))
@@ -748,6 +758,15 @@ mod tests {
 
         let error_resp = "HTTP/1.0 500 Internal Server Error\r\n\r\n{}";
         assert!(!validate_health_http_response(error_resp));
+    }
+
+    #[test]
+    fn test_choose_free_local_port_skips_occupied_or_wsl_forwarded_listener() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind ephemeral listener");
+        let busy_port = listener.local_addr().expect("local addr").port();
+        assert!(!is_local_port_free(busy_port));
+        let chosen = choose_free_local_port(busy_port);
+        assert_ne!(chosen, busy_port);
     }
 
     #[test]
