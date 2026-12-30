@@ -130,7 +130,7 @@ def test_http_range_byte_streaming_and_phase2_api_routes(tmp_path: Path) -> None
     )
 
     app = create_app(config_path=cfg_path, default_vault_path=vault)
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Authorization": f"Bearer {app.state.api_token}"}) as client:
         vid = client.get("/api/health").json()["active_vault_id"]
 
         # Verify HTTP 206 Partial Content Range streaming for instant <audio> bookmark seeking

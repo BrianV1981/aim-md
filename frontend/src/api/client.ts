@@ -264,11 +264,49 @@ export class ConflictHttpError extends Error {
   }
 }
 
+export function getAimMdApiToken(): string {
+  if (typeof window === "undefined") return "";
+  const winTok = (window as unknown as { __AIM_MD_TOKEN__?: string }).__AIM_MD_TOKEN__;
+  if (winTok && winTok.trim()) return winTok.trim();
+
+  if (typeof document !== "undefined") {
+    const meta = document.querySelector('meta[name="aim-md-token"]');
+    const metaTok = meta?.getAttribute("content");
+    if (metaTok && metaTok.trim()) return metaTok.trim();
+  }
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const qTok = params.get("token");
+    if (qTok && qTok.trim()) {
+      window.sessionStorage?.setItem("aim-md-api-token", qTok.trim());
+      return qTok.trim();
+    }
+    return (
+      window.sessionStorage?.getItem("aim-md-api-token") ||
+      window.localStorage?.getItem("aim-md-api-token") ||
+      ""
+    ).trim();
+  } catch {
+    return "";
+  }
+}
+
+export function buildVaultWsUrl(vaultId: string): string {
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const tok = getAimMdApiToken();
+  const base = `${proto}//${window.location.host}/ws/vaults/${encodeURIComponent(vaultId)}`;
+  return tok ? `${base}?token=${encodeURIComponent(tok)}` : base;
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const tok = getAimMdApiToken();
+  const authHeaders: Record<string, string> = tok ? { Authorization: `Bearer ${tok}` } : {};
   const res = await fetch(url, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...authHeaders,
       ...(init?.headers ?? {}),
     },
   });

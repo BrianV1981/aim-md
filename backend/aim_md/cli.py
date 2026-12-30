@@ -59,13 +59,23 @@ def cli() -> None:
 
 
 @cli.command("serve")
-@click.option("--host", default="127.0.0.1", show_default=True, help="Bind host (use 0.0.0.0 or Tailscale IP for LAN/mobile PWA).")
+@click.option("--host", default="127.0.0.1", show_default=True, help="Bind host (non-loopback requires AIM_MD_API_TOKEN).")
 @click.option("--port", default=8765, show_default=True, type=int, help="HTTP port.")
 @click.option("--vault", "vault_path", default=None, help="Optional vault path to register & activate on startup.")
 @click.option("--read-only", is_flag=True, default=False, help="Mount --vault in strict read-only mode.")
 def serve_cmd(host: str, port: int, vault_path: str | None, read_only: bool) -> None:
     """Start the local FastAPI vault daemon and Emerald Matrix PWA server."""
-    app = create_app(default_vault_path=vault_path, default_vault_read_only=read_only)
+    is_loopback = host.strip().lower() in ("127.0.0.1", "localhost", "::1", "[::1]")
+    env_token = os.environ.get("AIM_MD_API_TOKEN", "").strip()
+    if not is_loopback and len(env_token) < 16:
+        raise click.ClickException(
+            "Binding aim-md serve to a non-loopback host requires AIM_MD_API_TOKEN (>= 16 characters) in the environment."
+        )
+    app = create_app(
+        default_vault_path=vault_path,
+        default_vault_read_only=read_only,
+        bind_host=host,
+    )
     click.echo(f"[A.I.M. MD v{__version__}] Listening on http://{host}:{port}")
     uvicorn.run(app, host=host, port=port, log_level="info")
 

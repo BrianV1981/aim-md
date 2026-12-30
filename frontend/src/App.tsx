@@ -18,6 +18,7 @@ import {
 import {
   aimApi,
   BacklinksResponse,
+  buildVaultWsUrl,
   CalendarMonthResponse,
   ConflictHttpError,
   GraphResponse,
@@ -274,10 +275,9 @@ export const App: React.FC = () => {
   // Live WebSocket filesystem event stream
   useEffect(() => {
     if (!activeVaultId || typeof WebSocket === "undefined") return;
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     let ws: WebSocket | null = null;
     try {
-      ws = new WebSocket(`${proto}//${window.location.host}/ws/vaults/${activeVaultId}`);
+      ws = new WebSocket(buildVaultWsUrl(activeVaultId));
       ws.onopen = () => setWsConnected(true);
       ws.onclose = () => setWsConnected(false);
       ws.onerror = () => setWsConnected(false);

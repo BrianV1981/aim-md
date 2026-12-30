@@ -20,7 +20,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Protocol
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -39,13 +39,41 @@ from aim_md.vault_fs import NoteNotFoundError, VaultFS, compute_etag
 HttpFn = Callable[[str, str, dict[str, str], bytes | None], tuple[int, bytes]]
 
 
+_BLOCKED_METADATA_HOSTS = frozenset({
+    "169.254.169.254",
+    "100.100.100.200",
+    "metadata.google.internal",
+    "metadata",
+    "fd00:ec2::254",
+})
+
+
+def validate_outbound_http_url(url: str) -> str:
+    cleaned = (url or "").strip()
+    parts = urlsplit(cleaned)
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"Outbound endpoint must be an explicit http(s) URL: {url!r}")
+    host_low = parts.hostname.strip("[]").lower()
+    if host_low in _BLOCKED_METADATA_HOSTS or host_low.startswith("169.254."):
+        raise ValueError(f"Outbound endpoint host blocked by SSRF guard: {parts.hostname}")
+    return cleaned.rstrip("/")
+
+
 def _default_http_fn(
     method: str,
     url: str,
     headers: dict[str, str],
     body: bytes | None,
 ) -> tuple[int, bytes]:
-    resp = requests.request(method=method, url=url, headers=headers, data=body, timeout=20.0)
+    validate_outbound_http_url(url)
+    resp = requests.request(
+        method=method,
+        url=url,
+        headers=headers,
+        data=body,
+        timeout=20.0,
+        allow_redirects=False,
+    )
     return resp.status_code, resp.content
 
 
@@ -82,7 +110,7 @@ class WebDavSyncTransport:
         bearer_token: str | None = None,
         http_fn: HttpFn | None = None,
     ) -> None:
-        self.base_url = base_url.rstrip("/")
+        self.base_url = validate_outbound_http_url(base_url)
         self.username = username
         self.password = password
         self.bearer_token = bearer_token
@@ -145,7 +173,7 @@ class S3SyncTransport:
         region: str = "auto",
         http_fn: HttpFn | None = None,
     ) -> None:
-        self.endpoint_url = endpoint_url.rstrip("/")
+        self.endpoint_url = validate_outbound_http_url(endpoint_url)
         self.bucket = bucket.strip("/")
         self.prefix = prefix.strip("/")
         self.region = region or "auto"
@@ -216,7 +244,7 @@ class LanPeerSyncTransport:
         auth_token: str | None = None,
         http_fn: HttpFn | None = None,
     ) -> None:
-        self.peer_url = peer_url.rstrip("/")
+        self.peer_url = validate_outbound_http_url(peer_url)
         self.peer_vault_id = peer_vault_id.strip()
         self.auth_token = auth_token
         self.http_fn = http_fn or _default_http_fn

@@ -25,7 +25,8 @@ def test_fastapi_vault_lifecycle_etag_conflict_calendar_and_search(tmp_path: Pat
     )
 
     app = create_app(config_path=cfg_path, default_vault_path=vault_dir)
-    with TestClient(app) as client:
+    auth_headers = {"Authorization": f"Bearer {app.state.api_token}"}
+    with TestClient(app, headers=auth_headers) as client:
         health = client.get("/api/health")
         assert health.status_code == 200
         vault_id = health.json()["active_vault_id"]
@@ -105,7 +106,7 @@ def test_fastapi_vault_lifecycle_etag_conflict_calendar_and_search(tmp_path: Pat
         assert search.json()["results"][0]["path"] == "Roadmap.md"
 
         # WebSocket live handshake
-        with client.websocket_connect(f"/ws/vaults/{vault_id}") as ws:
+        with client.websocket_connect(f"/ws/vaults/{vault_id}?token={app.state.api_token}") as ws:
             hello = ws.receive_json()
             assert hello == {"type": "connected", "vault_id": vault_id}
 

@@ -7,13 +7,17 @@ import os
 import re
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 import keyring
 import requests
 
 from aim_md.markdown_index import FRONTMATTER_RE, MarkdownIndex
 from aim_md.semantic_search import SemanticSearchEngine
+from aim_md.sync_engine import validate_outbound_http_url
 from aim_md.vault_fs import VaultFS
+
+KEYRING_KEY_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 
 
 LlmFn = Callable[[str, str], str]
@@ -64,9 +68,12 @@ class SecretBroker:
             }
 
         # 4. OS Keyring (`aim-system` / `aim-md` services via joshua_os aim_vault contract)
+        clean_key = (keyring_key or "").strip()
+        if not KEYRING_KEY_RE.match(clean_key):
+            return {"mode": "unconfigured", "token": None, "proxy_url": None}
         for service_name in ("aim-system", "aim-md"):
             try:
-                secret = self._keyring_getter(service_name, keyring_key)
+                secret = self._keyring_getter(service_name, clean_key)
                 if secret and secret.strip():
                     return {
                         "mode": "os-keyring",
@@ -117,11 +124,16 @@ class AiVaultAssistant:
     def save_config(self, cfg: dict[str, Any]) -> dict[str, Any]:
         """Persists ONLY non-secret endpoint/model configuration."""
         current = self.load_config()
+        raw_base = str(cfg.get("base_url") or current["base_url"]).strip()
+        validated_base = validate_outbound_http_url(raw_base)
+        raw_kr = str(cfg.get("keyring_key") or current["keyring_key"]).strip()
+        if not KEYRING_KEY_RE.match(raw_kr):
+            raise ValueError("Invalid keyring_key identifier.")
         safe = {
             "provider": str(cfg.get("provider") or current["provider"]),
-            "base_url": str(cfg.get("base_url") or current["base_url"]).rstrip("/"),
+            "base_url": validated_base,
             "model": str(cfg.get("model") or current["model"]),
-            "keyring_key": str(cfg.get("keyring_key") or current["keyring_key"]),
+            "keyring_key": raw_kr,
         }
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         self.config_path.write_text(json.dumps(safe, indent=2), encoding="utf-8")
@@ -143,7 +155,7 @@ class AiVaultAssistant:
             keyring_key=cfg["keyring_key"],
             ephemeral_token=ephemeral_token,
         )
-        base_url = (creds["proxy_url"] or cfg["base_url"]).rstrip("/")
+        base_url = validate_outbound_http_url(creds["proxy_url"] or cfg["base_url"])
 
         if provider == "ollama":
             resp = requests.post(
@@ -157,10 +169,17 @@ class AiVaultAssistant:
                     ],
                 },
                 timeout=12.0,
+                allow_redirects=False,
             )
             resp.raise_for_status()
             data = resp.json()
             return str((data.get("message") or {}).get("content") or "").strip()
+
+        parsed_base = urlsplit(base_url)
+        host_low = (parsed_base.hostname or "").strip("[]").lower()
+        is_loopback = host_low in ("127.0.0.1", "localhost", "::1")
+        if creds["mode"] == "os-keyring" and parsed_base.scheme.lower() != "https" and not is_loopback:
+            raise ValueError("Refusing to transmit OS Keyring credential over non-HTTPS remote URL.")
 
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if creds["token"]:
@@ -179,6 +198,7 @@ class AiVaultAssistant:
                 "temperature": 0.2,
             },
             timeout=15.0,
+            allow_redirects=False,
         )
         resp.raise_for_status()
         data = resp.json()

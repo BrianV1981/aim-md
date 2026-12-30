@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
+import html
 import os
 import re
+import secrets
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Header, HTTPException, Query, Response, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -263,13 +267,63 @@ def _translate_vault_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=400, detail=str(exc))
 
 
+DEFAULT_ALLOWED_ORIGIN_RE = re.compile(
+    r"^(https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?|tauri://localhost|https?://tauri\.localhost)$",
+    re.IGNORECASE,
+)
+
+
+def _const_eq(a: str | None, b: str | None) -> bool:
+    if not a or not b:
+        return False
+    return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
+
+def _same_http_origin(url_a: str | None, url_b: str | None) -> bool:
+    if not url_a or not url_b:
+        return False
+    pa = urlsplit(url_a.strip())
+    pb = urlsplit(url_b.strip())
+    if not pa.scheme or not pb.scheme or not pa.hostname or not pb.hostname:
+        return False
+    port_a = pa.port or (443 if pa.scheme.lower() == "https" else 80)
+    port_b = pb.port or (443 if pb.scheme.lower() == "https" else 80)
+    return pa.scheme.lower() == pb.scheme.lower() and pa.hostname.lower() == pb.hostname.lower() and port_a == port_b
+
+
 def create_app(
     config_path: Path | str | None = None,
     default_vault_path: Path | str | None = None,
     default_vault_read_only: bool = False,
     embed_fn: EmbedFn | None = None,
     frontend_dist: Path | None = None,
+    api_token: str | None = None,
+    bind_host: str = "127.0.0.1",
 ) -> FastAPI:
+    env_api_token = os.environ.get("AIM_MD_API_TOKEN", "").strip()
+    resolved_api_token = (api_token.strip() if api_token and api_token.strip() else env_api_token) or secrets.token_urlsafe(32)
+    is_loopback_bind = bind_host.strip().lower() in ("127.0.0.1", "localhost", "::1", "[::1]")
+    extra_origins = [
+        o.strip().rstrip("/")
+        for o in os.environ.get("AIM_MD_ALLOWED_ORIGINS", "").split(",")
+        if o.strip()
+    ]
+
+    def _is_allowed_origin(origin: str | None) -> bool:
+        if not origin:
+            return True
+        clean = origin.strip().rstrip("/")
+        if DEFAULT_ALLOWED_ORIGIN_RE.match(clean):
+            return True
+        return any(clean.lower() == eo.lower() for eo in extra_origins)
+
+    def _extract_bearer(authorization: str | None) -> str | None:
+        if not authorization:
+            return None
+        parts = authorization.strip().split(None, 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            return parts[1].strip()
+        return None
     registry = VaultRegistry(config_path=config_path)
     if default_vault_path is not None:
         vp = Path(default_vault_path).expanduser().resolve()
@@ -316,13 +370,43 @@ def create_app(
         version=__version__,
         lifespan=lifespan,
     )
+    app.state.api_token = resolved_api_token
+
+    @app.middleware("http")
+    async def enforce_origin_and_daemon_auth(request: Request, call_next):
+        path = request.url.path
+        origin = request.headers.get("origin")
+
+        if path.startswith("/api/"):
+            if origin and not _is_allowed_origin(origin):
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Cross-origin request rejected by A.I.M. MD origin policy."},
+                )
+            if request.method == "OPTIONS" or path == "/api/health" or "/sync/peer/" in path:
+                return await call_next(request)
+
+            candidate = _extract_bearer(request.headers.get("authorization")) or request.headers.get("x-aim-md-token")
+            if not candidate and request.method in ("GET", "HEAD") and path.endswith("/media/raw"):
+                candidate = request.query_params.get("token") or request.cookies.get("aim_md_session")
+
+            if not _const_eq(candidate, resolved_api_token):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Missing or invalid A.I.M. MD daemon Bearer token."},
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+
+        return await call_next(request)
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
-        expose_headers=["ETag"],
+        allow_origins=extra_origins,
+        allow_origin_regex=DEFAULT_ALLOWED_ORIGIN_RE.pattern,
+        allow_credentials=True,
+        allow_methods=["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "If-Match", "Range", "X-Aim-Md-Token", "X-Aim-Ephemeral-Token"],
+        expose_headers=["ETag", "Content-Range", "Accept-Ranges"],
     )
 
     @app.get("/api/health")
@@ -330,6 +414,7 @@ def create_app(
         active = registry.get_active_vault()
         return {
             "status": "ok",
+            "service": "aim-md",
             "version": __version__,
             "active_vault_id": active.id if active else None,
             "vault_count": len(registry.list_vaults()),
@@ -343,8 +428,17 @@ def create_app(
             "vaults": [v.to_dict() for v in registry.list_vaults()],
         }
 
+    def _require_dynamic_vault_mutation_allowed() -> None:
+        allow_dyn = os.environ.get("AIM_MD_ALLOW_DYNAMIC_VAULTS", "").strip().lower() in ("1", "true", "yes")
+        if not is_loopback_bind and not allow_dyn:
+            raise HTTPException(
+                status_code=403,
+                detail="Dynamic vault mounting over non-loopback HTTP is disabled unless AIM_MD_ALLOW_DYNAMIC_VAULTS=1.",
+            )
+
     @app.post("/api/vaults")
     def register_vault(req: RegisterVaultRequest) -> dict[str, Any]:
+        _require_dynamic_vault_mutation_allowed()
         try:
             vc = registry.register_vault(
                 name=req.name,
@@ -372,6 +466,7 @@ def create_app(
 
     @app.delete("/api/vaults/{vault_id}")
     def remove_vault(vault_id: str) -> dict[str, Any]:
+        _require_dynamic_vault_mutation_allowed()
         if vault_id in runtimes:
             runtimes.pop(vault_id).stop()
         try:
@@ -764,9 +859,12 @@ def create_app(
     def _verify_peer_auth(authorization: str | None) -> None:
         required_token = os.environ.get("AIM_MD_PEER_TOKEN", "").strip()
         if not required_token:
-            return
-        expected = f"Bearer {required_token}"
-        if (authorization or "").strip() != expected:
+            raise HTTPException(
+                status_code=403,
+                detail="Peer sync endpoints are disabled until AIM_MD_PEER_TOKEN is configured.",
+            )
+        provided = _extract_bearer(authorization)
+        if not _const_eq(provided, required_token):
             raise HTTPException(status_code=401, detail="Invalid or missing peer Bearer token.")
 
     @app.get("/api/vaults/{vault_id}/sync/status")
@@ -840,9 +938,11 @@ def create_app(
         rt = get_runtime(vault_id)
         cfg = rt.sync.load_target_config()
         transport_kind = (req.transport or cfg.get("transport") or "peer").strip().lower()
-        endpoint = (req.endpoint if req.endpoint is not None else cfg.get("endpoint") or "").strip()
+        saved_endpoint = (cfg.get("endpoint") or "").strip()
+        endpoint = (req.endpoint if req.endpoint is not None else saved_endpoint).strip()
+        allow_env_creds = (not req.endpoint) or _same_http_origin(req.endpoint, saved_endpoint)
         encrypt_flag = req.encrypt_aimenc1 if req.encrypt_aimenc1 is not None else bool(cfg.get("encrypt_aimenc1"))
-        passphrase = req.passphrase or os.environ.get("AIM_MD_SYNC_PASSPHRASE") or None
+        passphrase = req.passphrase or (os.environ.get("AIM_MD_SYNC_PASSPHRASE") if allow_env_creds else None) or None
         if encrypt_flag and not passphrase:
             raise HTTPException(status_code=400, detail="AIMENC1 encryption enabled; passphrase required.")
         effective_passphrase = passphrase if encrypt_flag else None
@@ -862,7 +962,7 @@ def create_app(
                 peer_vid = (req.peer_vault_id or cfg.get("peer_vault_id") or "").strip()
                 if not endpoint or not peer_vid:
                     raise ValueError("Peer sync requires both endpoint URL and peer_vault_id.")
-                token = req.auth_token or os.environ.get("AIM_MD_PEER_TOKEN") or None
+                token = req.auth_token or (os.environ.get("AIM_MD_PEER_TOKEN") if allow_env_creds else None) or None
                 peer_tx = LanPeerSyncTransport(peer_url=endpoint, peer_vault_id=peer_vid, auth_token=token)
                 return rt.sync.sync_with_peer(peer_tx)
 
@@ -871,9 +971,9 @@ def create_app(
                     raise ValueError("WebDAV sync requires endpoint URL.")
                 dav_tx = WebDavSyncTransport(
                     base_url=endpoint,
-                    username=req.username or os.environ.get("AIM_MD_WEBDAV_USER"),
-                    password=req.password or os.environ.get("AIM_MD_WEBDAV_PASS"),
-                    bearer_token=req.auth_token or os.environ.get("AIM_MD_WEBDAV_TOKEN"),
+                    username=req.username or (os.environ.get("AIM_MD_WEBDAV_USER") if allow_env_creds else None),
+                    password=req.password or (os.environ.get("AIM_MD_WEBDAV_PASS") if allow_env_creds else None),
+                    bearer_token=req.auth_token or (os.environ.get("AIM_MD_WEBDAV_TOKEN") if allow_env_creds else None),
                 )
                 return {
                     "transport": "webdav",
@@ -882,8 +982,8 @@ def create_app(
 
             if transport_kind == "s3":
                 bucket = (req.bucket or cfg.get("bucket") or "").strip()
-                ak = req.access_key_id or os.environ.get("AIM_MD_S3_ACCESS_KEY") or ""
-                sk = req.secret_access_key or os.environ.get("AIM_MD_S3_SECRET_KEY") or ""
+                ak = req.access_key_id or (os.environ.get("AIM_MD_S3_ACCESS_KEY") if allow_env_creds else None) or ""
+                sk = req.secret_access_key or (os.environ.get("AIM_MD_S3_SECRET_KEY") if allow_env_creds else None) or ""
                 if not endpoint or not bucket or not ak or not sk:
                     raise ValueError("S3/R2 sync requires endpoint, bucket, access_key_id, and secret_access_key.")
                 s3_tx = S3SyncTransport(
@@ -918,7 +1018,10 @@ def create_app(
     @app.put("/api/vaults/{vault_id}/ai/config")
     def update_ai_config(vault_id: str, req: AiConfigRequest) -> dict[str, Any]:
         rt = get_runtime(vault_id)
-        saved = rt.ai.save_config(req.model_dump())
+        try:
+            saved = rt.ai.save_config(req.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         creds = rt.ai.broker.resolve_llm_credentials(
             provider=saved["provider"],
             keyring_key=saved["keyring_key"],
@@ -969,6 +1072,7 @@ def create_app(
     @app.post("/api/vaults/{vault_id}/publish")
     def publish_static_site(vault_id: str, req: PublishSiteRequest) -> dict[str, Any]:
         rt = get_runtime(vault_id)
+        other_roots = [v.root_path for v in registry.list_vaults() if v.id != vault_id]
         try:
             return rt.publisher.export_site(
                 output_dir=req.output_dir,
@@ -976,6 +1080,7 @@ def create_app(
                 filter_tag=req.filter_tag,
                 filter_folder=req.filter_folder,
                 default_theme=req.default_theme,
+                protected_roots=other_roots,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -984,6 +1089,19 @@ def create_app(
 
     @app.websocket("/ws/vaults/{vault_id}")
     async def vault_websocket(websocket: WebSocket, vault_id: str) -> None:
+        ws_origin = websocket.headers.get("origin")
+        if ws_origin and not _is_allowed_origin(ws_origin):
+            await websocket.close(code=1008)
+            return
+        ws_token = (
+            _extract_bearer(websocket.headers.get("authorization"))
+            or websocket.headers.get("x-aim-md-token")
+            or websocket.query_params.get("token")
+            or websocket.cookies.get("aim_md_session")
+        )
+        if not _const_eq(ws_token, resolved_api_token):
+            await websocket.close(code=1008)
+            return
         try:
             rt = get_runtime(vault_id)
         except HTTPException:
@@ -1019,12 +1137,31 @@ def create_app(
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
         @app.get("/{full_path:path}", include_in_schema=False)
-        def serve_pwa_spa(full_path: str):
+        def serve_pwa_spa(full_path: str, request: Request):
             if full_path.startswith("api/"):
                 raise HTTPException(status_code=404, detail="API endpoint not found")
             candidate = (dist_dir / full_path).resolve()
-            if full_path and candidate.is_file() and dist_dir.resolve() in candidate.parents:
+            if full_path and candidate.is_file() and dist_dir.resolve() in candidate.parents and candidate.name != "index.html":
                 return FileResponse(str(candidate))
-            return FileResponse(str(dist_dir / "index.html"))
+            raw_html = (dist_dir / "index.html").read_text(encoding="utf-8")
+            supplied_tok = request.query_params.get("token") or request.cookies.get("aim_md_session")
+            should_bootstrap = is_loopback_bind or _const_eq(supplied_tok, resolved_api_token)
+            if should_bootstrap:
+                escaped_tok = html.escape(resolved_api_token, quote=True)
+                meta_tag = f'<meta name="aim-md-token" content="{escaped_tok}" />'
+                if "</head>" in raw_html:
+                    raw_html = raw_html.replace("</head>", f"    {meta_tag}\n  </head>", 1)
+                else:
+                    raw_html = f"{meta_tag}\n{raw_html}"
+            resp = HTMLResponse(content=raw_html, headers={"Cache-Control": "no-store"})
+            if should_bootstrap:
+                resp.set_cookie(
+                    key="aim_md_session",
+                    value=resolved_api_token,
+                    httponly=True,
+                    samesite="strict",
+                    path="/",
+                )
+            return resp
 
     return app

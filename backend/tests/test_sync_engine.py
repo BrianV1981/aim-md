@@ -192,18 +192,22 @@ def test_git_sync_transport_commits_and_pushes_excluding_aim_md_internals(tmp_pa
     assert not (vault_b / ".aim-md").exists()
 
 
-def test_lan_tailscale_peer_sync_and_offline_pwa_draft_merge_api(tmp_path: Path) -> None:
+def test_lan_tailscale_peer_sync_and_offline_pwa_draft_merge_api(tmp_path: Path, monkeypatch) -> None:
     peer_vault = tmp_path / "peer_server_vault"
     local_vault = tmp_path / "local_client_vault"
     peer_vault.mkdir()
     local_vault.mkdir()
 
     (peer_vault / "Shared.md").write_text("# Shared\nLine A\n\nLine B\n", encoding="utf-8")
+    monkeypatch.setenv("AIM_MD_PEER_TOKEN", "shared-peer-secret-token-123")
 
     peer_app = create_app(config_path=tmp_path / "peer.yaml", default_vault_path=peer_vault)
     local_app = create_app(config_path=tmp_path / "local.yaml", default_vault_path=local_vault)
 
-    with TestClient(peer_app) as peer_client, TestClient(local_app) as local_client:
+    with (
+        TestClient(peer_app, headers={"Authorization": f"Bearer {peer_app.state.api_token}"}) as peer_client,
+        TestClient(local_app, headers={"Authorization": f"Bearer {local_app.state.api_token}"}) as local_client,
+    ):
         peer_vid = peer_client.get("/api/health").json()["active_vault_id"]
         local_vid = local_client.get("/api/health").json()["active_vault_id"]
 
@@ -235,6 +239,9 @@ def test_lan_tailscale_peer_sync_and_offline_pwa_draft_merge_api(tmp_path: Path)
         assert "Line B (Mobile Offline Draft)" in body["note"]["content"]
 
         # Test LAN/Tailscale Peer manifest & blob endpoints directly
-        manifest_res = peer_client.get(f"/api/vaults/{peer_vid}/sync/peer/manifest")
+        manifest_res = peer_client.get(
+            f"/api/vaults/{peer_vid}/sync/peer/manifest",
+            headers={"Authorization": "Bearer shared-peer-secret-token-123"},
+        )
         assert manifest_res.status_code == 200
         assert "Shared.md" in manifest_res.json()["files"]

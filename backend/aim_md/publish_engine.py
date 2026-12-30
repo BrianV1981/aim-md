@@ -8,7 +8,7 @@ import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from aim_md.markdown_index import FRONTMATTER_RE, MarkdownIndex
 from aim_md.vault_fs import VaultFS
@@ -157,10 +157,27 @@ class PublishEngine:
         filter_tag: str | None = None,
         filter_folder: str | None = None,
         default_theme: str = "emerald",
+        protected_roots: Iterable[Path] = (),
     ) -> dict[str, Any]:
         out_root = Path(os.path.realpath(str(Path(output_dir).expanduser())))
+        if out_root.parent == out_root:
+            raise ValueError(f"Output directory cannot be filesystem root ({out_root}).")
+        home_root = Path(os.path.realpath(str(Path.home())))
+        if out_root == home_root or out_root in home_root.parents:
+            raise ValueError(f"Output directory cannot overwrite home or system ancestor directory ({out_root}).")
+        app_root = Path(os.path.realpath(str(Path(__file__).resolve().parents[2])))
+        if (app_root / "backend").is_dir() and (
+            out_root == app_root or app_root in out_root.parents or out_root in app_root.parents
+        ):
+            raise ValueError(f"Output directory cannot overlap aim-md application root ({app_root}).")
         if out_root == self.fs.root or self.fs.root in out_root.parents:
             raise ValueError(f"Output directory cannot be inside active vault root ({self.fs.root}).")
+        if out_root in self.fs.root.parents:
+            raise ValueError(f"Output directory cannot be an ancestor of active vault root ({self.fs.root}).")
+        for extra_root in protected_roots:
+            canon_extra = Path(os.path.realpath(str(extra_root)))
+            if out_root == canon_extra or canon_extra in out_root.parents or out_root in canon_extra.parents:
+                raise ValueError(f"Output directory cannot overlap registered vault ({canon_extra}).")
 
         self.index.sync_vault()
         all_notes = self.index.list_notes_for_query()
