@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import re
 import subprocess
 import tomllib
@@ -111,3 +112,41 @@ def test_public_repo_git_hygiene_and_host_path_redaction() -> None:
         if fpath.is_file() and fpath.stat().st_size < 2_000_000:
             raw = fpath.read_bytes().decode("utf-8", errors="ignore")
             assert not host_leak_re.search(raw), f"Developer host path leaked in tracked file: {rel}"
+
+
+def test_all_release_manifests_and_ui_versions_stay_in_sync() -> None:
+    assert __version__ == "0.5.0"
+
+    pyproject = tomllib.loads((REPO_ROOT / "backend" / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["project"]["version"] == __version__
+
+    fe_pkg = json.loads((REPO_ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
+    assert fe_pkg["version"] == __version__
+
+    fe_lock = json.loads((REPO_ROOT / "frontend" / "package-lock.json").read_text(encoding="utf-8"))
+    assert fe_lock["version"] == __version__
+    assert fe_lock["packages"][""]["version"] == __version__
+
+    sw_js = (REPO_ROOT / "frontend" / "public" / "sw.js").read_text(encoding="utf-8")
+    assert f'CACHE_NAME = "aim-md-pwa-v{__version__}"' in sw_js
+
+    matrix_controls = (
+        REPO_ROOT / "frontend" / "src" / "components" / "MatrixControls.tsx"
+    ).read_text(encoding="utf-8")
+    assert f"A.I.M. MD v{__version__}" in matrix_controls
+
+    desktop_pkg = json.loads((REPO_ROOT / "desktop" / "package.json").read_text(encoding="utf-8"))
+    assert desktop_pkg["version"] == __version__
+
+    cargo_toml = tomllib.loads(
+        (REPO_ROOT / "desktop" / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
+    )
+    assert cargo_toml["package"]["version"] == __version__
+
+    tauri_conf = json.loads(
+        (REPO_ROOT / "desktop" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8")
+    )
+    assert tauri_conf["version"] == __version__
+
+    readme_head = (REPO_ROOT / "README.md").read_text(encoding="utf-8").splitlines()[0]
+    assert f"`v{__version__}`" in readme_head

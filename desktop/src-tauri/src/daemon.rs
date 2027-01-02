@@ -780,10 +780,10 @@ mod tests {
 
     #[test]
     fn test_validate_health_http_response_enforces_aim_md_service_identity() {
-        let valid_http10 = "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"status\":\"ok\",\"service\":\"aim-md\",\"version\":\"0.4.0\",\"active_vault_id\":\"demo\"}";
+        let valid_http10 = "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{\"status\":\"ok\",\"service\":\"aim-md\",\"version\":\"0.5.0\",\"active_vault_id\":\"demo\"}";
         assert!(validate_health_http_response(valid_http10));
 
-        let valid_null_vault = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"status\":\"ok\",\"service\":\"aim-md\",\"version\":\"0.4.0\",\"active_vault_id\":null}";
+        let valid_null_vault = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"status\":\"ok\",\"service\":\"aim-md\",\"version\":\"0.5.0\",\"active_vault_id\":null}";
         assert!(validate_health_http_response(valid_null_vault));
 
         // Reject foreign :8765 services even if they return status=="ok" and active_vault_id!

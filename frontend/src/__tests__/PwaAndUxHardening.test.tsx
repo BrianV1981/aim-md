@@ -45,7 +45,7 @@ describe("Issue #13 Regression Suite: Air-Gapped Fonts, Service Worker, Preview/
   });
 
   it("(MD-023) sw.js skips /media/raw & Range requests, ignores HTTP 206 & 500 responses, evicts deleted notes, and uses network-first HTML navigation", async () => {
-    expect(swSource).toContain('CACHE_NAME = "aim-md-pwa-v0.4.0"');
+    expect(swSource).toContain('CACHE_NAME = "aim-md-pwa-v0.5.0"');
 
     const listeners: Record<string, (ev: unknown) => void> = {};
     const stored = new Map<string, { req: Request; res: Response }>();
@@ -64,7 +64,7 @@ describe("Issue #13 Regression Suite: Air-Gapped Fonts, Service Worker, Preview/
 
     const mockCaches = {
       open: vi.fn(async () => mockCache),
-      keys: vi.fn(async () => ["aim-md-pwa-v0.1.0", "aim-md-pwa-v0.4.0"]),
+      keys: vi.fn(async () => ["aim-md-pwa-v0.1.0", "aim-md-pwa-v0.4.0", "aim-md-pwa-v0.5.0"]),
       delete: vi.fn(async () => true),
       match: vi.fn(async (req: Request | string) => {
         const url =
@@ -163,7 +163,7 @@ describe("Issue #13 Regression Suite: Air-Gapped Fonts, Service Worker, Preview/
     expect(stored.has(noteGetUrl)).toBe(false);
 
     // 4. HTML navigation uses network-first (returning fresh HTML instead of stale cache) and falls back offline
-    await putSpy("/index.html", new Response("<html>cached-v0.4.0</html>", { status: 200 }));
+    await putSpy("/index.html", new Response("<html>cached-v0.5.0</html>", { status: 200 }));
     fetchHandlerImpl = async () => new Response("<html>fresh-from-network</html>", { status: 200 });
     const navOnline = await dispatchFetch(new Request("http://127.0.0.1:8765/"), "navigate");
     expect(await navOnline?.text()).toBe("<html>fresh-from-network</html>");
@@ -175,7 +175,7 @@ describe("Issue #13 Regression Suite: Air-Gapped Fonts, Service Worker, Preview/
       new Request("http://127.0.0.1:8765/deep-link"),
       "navigate"
     );
-    expect(await navOffline?.text()).toBe("<html>cached-v0.4.0</html>");
+    expect(await navOffline?.text()).toBe("<html>cached-v0.5.0</html>");
   });
 
   it("(MD-026) MarkdownPreview renders MediaEmbedCard inside lists/callouts/tables and NoteTransclusionCard for ![[Note]]", async () => {

@@ -1,4 +1,4 @@
-# A.I.M. MD (`aim-md`) — `v0.4.0`
+# A.I.M. MD (`aim-md`) — `v0.5.0`
 
 > **Own your stack. Don't rent a seat.**
 > 100% open-source (Apache-2.0), paywall-free, local-first Markdown, Calendar & AI-Native Knowledge OS — built to replace closed-source Obsidian across Windows, Linux, macOS, Android, and iOS.
@@ -36,7 +36,25 @@ Obsidian popularised local Markdown vaults, then locked cross-device sync and st
 
 ---
 
-## Quickstart (`v0.4.0`)
+## Quickstart (`v0.5.0`)
+
+### 0. Pre-Built Release Installers, Wheels & SHA-256 Verification
+Download pre-built desktop installers, portable binaries, or Python wheels from **[GitHub Releases](https://github.com/BrianV1981/aim-md/releases/latest)** and verify `SHA256SUMS.txt`:
+```bash
+# Linux / macOS / WSL2
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+```powershell
+# Windows (PowerShell)
+Get-Content .\SHA256SUMS.txt | ForEach-Object {
+  $parts = $_ -split '\s+', 2
+  if ($parts.Count -eq 2 -and (Test-Path $parts[1])) {
+    $actual = (Get-FileHash -Algorithm SHA256 $parts[1]).Hash.ToLower()
+    if ($actual -ne $parts[0].ToLower()) { throw "SHA-256 mismatch for $($parts[1])" }
+    Write-Host "[OK] $($parts[1])"
+  }
+}
+```
 
 ### 1. Clean `.venv` Bootstrap & Frontend Build
 ```bash
@@ -118,7 +136,7 @@ Every core capability works directly from shell scripts and terminal pipelines (
 ./aim-md vaults remove personal-notes
 
 # Create, Overwrite (ETag-Guarded), Append & Read Notes
-./aim-md write "Projects/Roadmap.md" --content "# Roadmap\n- [ ] Ship v0.4.0\n" --create-only --json
+./aim-md write "Projects/Roadmap.md" --content "# Roadmap\n- [ ] Ship v0.5.0\n" --create-only --json
 echo "- [ ] Appended from stdin pipeline" | ./aim-md write "Projects/Roadmap.md" --stdin --append
 ./aim-md write "Projects/Roadmap.md" --content "# Updated\n" --expected-etag "<64-hex-sha256>"
 ./aim-md read "Projects/Roadmap.md"
