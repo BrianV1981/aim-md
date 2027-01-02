@@ -1,8 +1,8 @@
 # A.I.M. MD (`aim-md`) — Engineering Handoff
 
-> **Updated:** 2026-12-30T08:09:00-05:00
-> **Updated by:** Antigravity (`fbdd15ff-0bf3-49fc-9490-699e37f43ce9` — sealed via `/aim-handoff`)
-> **Priority Mission:** Clean post-**Issue `#19`** standby on `main` (`19/19` GitHub Issues closed, `109/109` automated tests passing: `76` `pytest` + `28` `vitest` + `5` `cargo test`, `frontend/dist` rebuilt, multi-OS CI `5/5` green) — recompile `aim-md-desktop.exe` once current open desktop window closes or await Operator Brian's next directive
+> **Updated:** 2027-01-01T22:38:00-05:00
+> **Updated by:** Antigravity (`272213f6-9aae-484d-9482-7f18cd3c1e05` — sealed via `/aim-handoff`)
+> **Priority Mission:** Clean post-**`v0.5.0` Release (`#20`)** standby on `main` (`20/20` GitHub Issues closed, `110/110` automated tests passing: `77` `pytest` + `28` `vitest` + `5` `cargo test`, `v0.5.0` GitHub Release live with 6 SHA-256-verified desktop/Python assets, multi-OS CI `5/5` green) — await Operator Brian's next directive
 > **Operator:** Brian (`@BrianV1981`)
 
 ---
@@ -24,6 +24,7 @@
 | `fbdd15ff` | Shipped **Issue `#17` (`51de6fb` CLOSED)** & recompiled both `frontend/dist` and `aim-md-desktop.exe`: published **Competitor & Open-Source Comparison Matrix** (`README.md` + `memory-wiki/`), built **Native JSON Canvas 1.0 (`.canvas`) Visual Boards** (`canvas_engine.py` + `CanvasBoard.tsx` + `aim-md canvas` CLI + `vault_canvas_list|read|write` MCP + `.canvas` E2EE sync), built **Visual GFM Table Grid Editor, Sorter & Zero-`eval()` Spreadsheet Formulas** (`table_engine.py` + `InteractiveTableBlock.tsx` + `aim-md table` CLI supporting `=SUM`/`=AVG`/`=MIN`/`=MAX`/`=COUNT`/`=ROUND`/`=B1*C1`), and built **ISO-8601 Weekly (`YYYY-Www.md`) & Monthly (`YYYY-MM.md`) Periodic Notes & Idempotent Rollups** (`calendar_engine.py` + `CalendarWidget.tsx` `Wxx` week gutter + `REFRESH ROLLUP` + `aim-md periodic` CLI + `vault_periodic_rollup` MCP; `104/104` tests passing: `74` `pytest` + `25` `vitest` + `5` `cargo test`) | ✅ RESOLVED |
 | `fbdd15ff` | Shipped **Issue `#18` (`78f85d9` CLOSED)** & rebuilt production `frontend/dist`: authored **`USER_GUIDE.md`** + searchable offline in-app `USER GUIDE` tab, replaced verbose topbar `"EMERALD MATRIX"` button with compact Settings gear + HUD Edit/Lock + User Guide icons opening 4-tab **`SettingsModal.tsx`** (`Appearance & Editor`, `HUD & Layout`, `Vault & Tools`, `User Guide`), and built the **Game-Style HUD Layout Edit & Lock System** (`hudLayout.ts`, `aim-md-hud-layout-v1`: presets `Balanced Cockpit` / `Zen Writer` / `Architect Wide` / `Southpaw Mirrored`, draggable dock resize splitters, Left/Right dock swap, Explorer module ordering & hiding, Topbar action streamlining, font size/prose width/density controls; `106/106` tests passing: `74` `pytest` + `27` `vitest` + `5` `cargo test`) | ✅ RESOLVED |
 | `fbdd15ff` | Shipped **Issue `#19` (`1d406a6` CLOSED)** & rebuilt production `frontend/dist`: built security-guarded cross-OS directory browser (`backend/aim_md/fs_browser.py` + `GET /api/fs/browse` & `POST /api/fs/mkdir` behind Bearer auth + `_require_dynamic_vault_mutation_allowed()`) and interactive **`FolderNavigator.tsx`** inside **Mount Local Vault** & **Static Site Publisher** (quick-jump OS drives/locations, clickable breadcrumbs, `+ NEW FOLDER`, `OBSIDIAN VAULT`/`.md` count badges, auto-filled display name, and direct path `GO`; `109/109` tests passing: `76` `pytest` + `28` `vitest` + `5` `cargo test`) | ✅ RESOLVED |
+| `272213f6` | Audited repaired `v0.4.0` release notes (`100%` accurate), shipped **Issue `#20` (`bfb78ea` CLOSED)** bumping all Python/React/PWA/Tauri manifests to **`0.5.0`** with cross-manifest version-parity regression guard (`110/110` tests passing: `77` `pytest` + `28` `vitest` + `5` `cargo test`, multi-OS CI `53242420598` `5/5` green), recompiled `frontend/dist` + `aim-md-desktop.exe` (`v0.5.0`), published **GitHub Release `v0.5.0`** via `--notes-file` with 6 SHA-256-verified assets (`aim-md-0.5.0-windows-x86_64-setup.exe`, `aim-md-0.5.0-windows-x86_64.msi`, `aim-md-desktop-0.5.0-windows-x86_64.exe`, `aim_md-0.5.0-py3-none-any.whl`, `aim_md-0.5.0.tar.gz`, BOM-free LF `SHA256SUMS.txt`), and sent 1-hop A-Mail closeout (`20270102T033632227110Z_263f8c18` on `thr_96c9c0833a68`) to `aim-ecosystem` | ✅ RESOLVED |
 
 ---
 
@@ -44,17 +45,14 @@
 
 ---
 
-## 2. YOUR MISSION: POST-`#19` STANDBY, DESKTOP BINARY REFRESH & OPTIONAL `v0.5.0` RELEASE
+## 2. YOUR MISSION: POST-`v0.5.0` STANDBY & FUTURE FEATURE WAVES
 
-> **RELEASE & TEST STATUS:** Public GitHub Release **`v0.4.0`** is live, and post-`v0.4.0` expansions **Issue `#16`** (`ae36faf`, Easy Pair QR + OS Keyring + Auto-Sync), **Issue `#17`** (`51de6fb`, Competitor Matrix + JSON `.canvas` Visual Boards + Visual GFM Table Formulas + Weekly/Monthly Periodic Rollups), **Issue `#18`** (`78f85d9`, Settings Gear Hub + Game-Style HUD Edit/Lock Mode + `USER_GUIDE.md`), and **Issue `#19`** (`1d406a6`, Cross-OS `FolderNavigator` Directory Picker for Vault Mount & Static Publish) are merged to `origin/main` (`19/19` GitHub Issues `#1`–`#19` CLOSED, `109/109` automated tests green: `76/76` `pytest`, `28/28` `vitest`, `5/5` `cargo test`, multi-OS CI `5/5` green). Root `frontend/dist` is freshly built; because `aim-md-desktop.exe` was actively open during `#18` and `#19` promotion, closing the desktop window and running `cargo build --release --manifest-path desktop\src-tauri\Cargo.toml` once embeds `#18` (Settings Gear + HUD Edit Mode) and `#19` (`FolderNavigator`) into the native `.exe` in ~8s.
+> **RELEASE & TEST STATUS:** Public GitHub Releases **`v0.4.0`** and **`v0.5.0`** (`https://github.com/BrianV1981/aim-md/releases/tag/v0.5.0`) are live on `origin/main` (`20/20` GitHub Issues `#1`–`#20` CLOSED, `110/110` automated tests green: `77/77` `pytest`, `28/28` `vitest`, `5/5` `cargo test`, multi-OS CI `5/5` green). Release `v0.5.0` ships with verified Windows NSIS (`-setup.exe`), WiX (`.msi`), and portable Tauri v2 (`aim-md-desktop-0.5.0-windows-x86_64.exe`) binaries, universal Python wheel/sdist (`aim_md-0.5.0-py3-none-any.whl`, `aim_md-0.5.0.tar.gz`), BOM-free LF `SHA256SUMS.txt`, and Linux/macOS/Windows/Tauri/`aim-md-mcp` setup instructions.
 
 ### Execution Queue (Awaiting Operator Directive)
 
-#### 1️⃣ Cut `v0.5.0` Annotated Release Tag & Standalone Installer Bundle (When Commanded by Operator Brian)
-- **Context:** Confirm with Operator Brian before bumping `0.4.0 → 0.5.0` or pushing a new public release tag bundling Issues `#16` (1-click QR E2EE pairing + OS Keyring + Auto-Sync), `#17` (`.canvas` Visual Boards + GFM Table Formulas + Weekly/Monthly Periodic Rollups), `#18` (Settings Gear Hub + Game-Style HUD Edit/Lock Mode + `USER_GUIDE.md`), and `#19` (Cross-OS `FolderNavigator` Picker).
-
-#### 2️⃣ Optional Future Targets (Only If Requested by Operator)
-- Optional native Android / iOS Tauri v2 mobile target packaging (`tauri android init` / `tauri ios init`) atop the offline-capable PWA.
+#### 1️⃣ Optional Multi-OS Release Automation or Tauri Mobile Packaging (Only When Commanded by Operator Brian)
+- Optional tag-triggered GitHub Actions release matrix to attach Linux `.deb`/`.AppImage` and macOS `.dmg` Tauri bundles alongside Windows `.msi`/`-setup.exe`, or native Android / iOS Tauri v2 mobile target packaging (`tauri android init` / `tauri ios init`) atop the air-gapped PWA.
 
 ---
 
@@ -91,7 +89,7 @@
 - **Constitution & CI Gate:** `.\AGENTS.md`, `.\.github\workflows\ci.yml`
 - **Local Gitignored J.O.S.H.U.A. Launcher:** `.\aim.ps1` / `.\aim.cmd` (local disk only — never `git add`)
 - **Backend Package (`aim_md`):** `.\backend\aim_md\` (`main.py`, `vault_fs.py`, `vault_registry.py`, `fs_browser.py`, `markdown_index.py`, `semantic_search.py`, `calendar_engine.py`, `canvas_engine.py`, `table_engine.py`, `sync_pairing.py`, `sync_engine.py`, `sigv4.py`, `merge_engine.py`, `crypto_aimenc1.py`, `query_engine.py`, `kanban_engine.py`, `media_bridge.py`, `publish_engine.py`, `ai_assistant.py`, `mcp_server.py`, `cli.py`)
-- **Backend Pytest Suite (`76` tests, isolated via `conftest.py` `AIM_MD_KEYRING_BACKEND=memory`):** `.\backend\tests\`
+- **Backend Pytest Suite (`77` tests, isolated via `conftest.py` `AIM_MD_KEYRING_BACKEND=memory`):** `.\backend\tests\`
 - **Frontend PWA (`28` Vitest tests across 7 suites + `FolderNavigator.tsx` + `SettingsModal.tsx` + `hudLayout.ts` + `CanvasBoard.tsx` + `InteractiveTableBlock.tsx` + `QrCodeSvg.tsx` + self-hosted `.woff2` fonts):** `.\frontend\src\` (`App.tsx`, `api/client.ts`, `layout/hudLayout.ts`, `sync/offlineQueue.ts`, `components/`), `.\frontend\public\sw.js`, `.\frontend\public\fonts\`, & `.\USER_GUIDE.md`
 - **Tauri v2 Desktop Wrapper (`5` Cargo tests + freshly compiled `aim-md-desktop.exe` + PyInstaller sidecar script):** `.\desktop\src-tauri\` (`src/daemon.rs`, `src/main.rs`, `tauri.conf.json`, `icons/`) & `.\desktop\scripts\build_sidecar.py`
 - **Memory Wiki:** `.\memory-wiki\index.md`, `.\memory-wiki\log.md`, `.\memory-wiki\pages\architecture_and_master_plan.md`, `.\memory-wiki\pages\obsidian_plugin_demand_matrix.md`
@@ -106,6 +104,7 @@
 - **Competitor Moat Matrix, Native JSON `.canvas` Boards, GFM Table Formulas & Weekly/Monthly Periodic Rollups (`#17`, `51de6fb`):** ✅ COMPLETE (all top Obsidian plugin-store demand clusters now native in core; `104/104` automated tests passing).
 - **Streamlined Settings Gear Hub, Game-Style HUD Edit/Lock Mode & `USER_GUIDE.md` (`#18`, `78f85d9`):** ✅ COMPLETE (`106/106` automated tests passing).
 - **Cross-OS Interactive Folder Navigator & Vault Directory Picker (`#19`, `1d406a6`):** ✅ COMPLETE (`109/109` automated tests passing).
+- **Public `v0.5.0` GitHub Release, Desktop Installers & `SHA256SUMS.txt` (`#20`, `bfb78ea`):** ✅ COMPLETE (`6` SHA-256-verified assets live on `v0.5.0`, `--notes-file` release hygiene, cross-manifest version guard; `110/110` automated tests passing).
 
 ---
 
@@ -118,6 +117,6 @@
 ---
 
 ## 9. IMMEDIATE NEXT STEPS
-1. Run `.\aim.ps1 doctor`, `git status -sb`, `gh issue list --state open`, and `aim-mail inbox aim-md --state active` to confirm clean standby state (leave any untracked `memory-wiki/Daily Notes/` test notes untouched and unstaged).
-2. Once no `aim-md-desktop` window is open (`Get-Process aim-md-desktop -ErrorAction SilentlyContinue`), run `cargo build --release --manifest-path desktop\src-tauri\Cargo.toml` so `desktop\src-tauri\target\release\aim-md-desktop.exe` embeds the freshly built `#18` and `#19` `frontend/dist` bundle.
-3. Await Operator Brian's walkthrough feedback or command to cut a `v0.5.0` release tag bundling Issues `#16`–`#19`.
+1. Run `.\aim.ps1 doctor`, `git status -sb`, `gh issue list --state open`, and `aim-mail inbox aim-md --state active` to confirm clean standby state at `v0.5.0` (leave any untracked `memory-wiki/Daily Notes/` test notes untouched and unstaged).
+2. Always pass `--notes-file <utf8-md-path>` to `gh release create` / `gh release edit` (never inline PowerShell double-quoted markdown strings) and generate `SHA256SUMS.txt` as BOM-free UTF-8 with LF line endings (`UTF8Encoding($false)`).
+3. Await Operator Brian's walkthrough feedback or next feature directive.
